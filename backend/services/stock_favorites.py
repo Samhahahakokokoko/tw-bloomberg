@@ -1,19 +1,19 @@
 """
 stock_favorites.py — 用戶自選股收藏管理
 
-使用 JSON 檔案（per-user）儲存，路徑：./data/favorites/{uid}.json
+使用 JSON 檔案（per-user）儲存，路徑：<資料目錄>/favorites/{uid}.json
 """
 
 from __future__ import annotations
 
-import json
 import os
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-FAV_DIR = Path(os.getenv("FAV_DIR", "./data/favorites"))
-FAV_DIR.mkdir(parents=True, exist_ok=True)
+from backend.utils.data_dir import data_file, read_json, write_json
+
+FAV_DIR = Path(os.getenv("FAV_DIR") or data_file("favorites"))
 
 MAX_FAVORITES = 30
 
@@ -24,17 +24,11 @@ def _path(uid: str) -> Path:
 
 
 def _load(uid: str) -> dict:
-    p = _path(uid)
-    if p.exists():
-        try:
-            return json.loads(p.read_text(encoding="utf-8"))
-        except Exception as e:
-            pass
-    return {"stocks": []}
+    return read_json(_path(uid), {"stocks": []})
 
 
 def _save(uid: str, data: dict) -> None:
-    _path(uid).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_json(_path(uid), data)
 
 
 def save_favorite(uid: str, stock_id: str, name: str = "") -> tuple[bool, str]:

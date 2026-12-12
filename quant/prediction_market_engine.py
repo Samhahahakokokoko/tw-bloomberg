@@ -25,9 +25,11 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Optional
 
+from backend.utils.data_dir import data_file
+
 logger = logging.getLogger(__name__)
 
-DB_PATH = os.path.join(os.path.dirname(__file__), "..", "quant_signals.db")
+DB_PATH = str(data_file("quant_signals.db"))
 
 
 @dataclass

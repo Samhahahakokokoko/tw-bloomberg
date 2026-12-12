@@ -7,7 +7,9 @@ import time
 from datetime import date, datetime, timedelta
 from loguru import logger
 
-_DATA_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "data", "ailearn")
+from backend.utils.data_dir import data_file, read_json, write_json
+
+_DATA_DIR = data_file("ailearn")
 _PRED_FILE = os.path.join(_DATA_DIR, "predictions.json")
 _WEIGHTS_FILE = os.path.join(_DATA_DIR, "weights.json")
 
@@ -37,9 +39,7 @@ def _ensure_dir() -> None:
 def load_weights() -> dict[str, float]:
     _ensure_dir()
     try:
-        if os.path.exists(_WEIGHTS_FILE):
-            with open(_WEIGHTS_FILE, encoding="utf-8") as f:
-                return {**DEFAULT_WEIGHTS, **json.load(f)}
+        return {**DEFAULT_WEIGHTS, **read_json(_WEIGHTS_FILE, {})}
     except Exception as e:
         pass
     return dict(DEFAULT_WEIGHTS)
@@ -48,8 +48,7 @@ def load_weights() -> dict[str, float]:
 def save_weights(weights: dict[str, float]) -> None:
     _ensure_dir()
     try:
-        with open(_WEIGHTS_FILE, "w", encoding="utf-8") as f:
-            json.dump(weights, f, ensure_ascii=False, indent=2)
+        write_json(_WEIGHTS_FILE, weights)
     except Exception as e:
         logger.warning(f"[ailearn] save_weights: {e}")
 
@@ -57,9 +56,7 @@ def save_weights(weights: dict[str, float]) -> None:
 def load_predictions() -> list[dict]:
     _ensure_dir()
     try:
-        if os.path.exists(_PRED_FILE):
-            with open(_PRED_FILE, encoding="utf-8") as f:
-                return json.load(f)
+        return read_json(_PRED_FILE, [])
     except Exception as e:
         pass
     return []
@@ -68,8 +65,7 @@ def load_predictions() -> list[dict]:
 def save_predictions(preds: list[dict]) -> None:
     _ensure_dir()
     try:
-        with open(_PRED_FILE, "w", encoding="utf-8") as f:
-            json.dump(preds[-500:], f, ensure_ascii=False, indent=2)
+        write_json(_PRED_FILE, preds[-500:])
     except Exception as e:
         logger.warning(f"[ailearn] save_predictions: {e}")
 

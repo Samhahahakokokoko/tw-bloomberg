@@ -38,6 +38,8 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 import asyncio
 
+from backend.utils.data_dir import data_file
+
 # ── Base ─────────────────────────────────────────────────────────────────────
 
 class Base(DeclarativeBase):
@@ -201,7 +203,7 @@ class QuantDB:
         feats = await db.get_latest_features("2330")
     """
 
-    DEFAULT_SQLITE = "sqlite+aiosqlite:///./quant_dev.db"
+    DEFAULT_SQLITE = f"sqlite+aiosqlite:///{data_file('quant_dev.db').as_posix()}"
 
     def __init__(self, url: Optional[str] = None):
         db_url = url or os.getenv("QUANT_DB_URL") or self.DEFAULT_SQLITE

@@ -20,9 +20,10 @@ from pathlib import Path
 from typing import Any
 
 from loguru import logger
+from ..utils.data_dir import data_file
 from ..utils.credit_guard import is_exhausted as _credit_exhausted, mark_exhausted as _mark_credit_exhausted
 
-_PLAN_PATH = Path(__file__).parent.parent.parent / "data" / "pending_fixes.json"
+_PLAN_PATH = data_file("pending_fixes.json")
 _PROJECT_ROOT = Path(__file__).parent.parent.parent
 
 

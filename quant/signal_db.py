@@ -29,6 +29,8 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 import asyncio
 
+from backend.utils.data_dir import data_file
+
 
 class Base(DeclarativeBase):
     pass
@@ -124,7 +126,7 @@ class SignalDB:
         await db.log_alert(stock_id, "signal_high", "2330 信心85，強力買進")
     """
 
-    DEFAULT_SQLITE = "sqlite+aiosqlite:///./quant_signals.db"
+    DEFAULT_SQLITE = f"sqlite+aiosqlite:///{data_file('quant_signals.db').as_posix()}"
 
     def __init__(self, url: Optional[str] = None):
         db_url = url or os.getenv("SIGNAL_DB_URL") or os.getenv("DATABASE_URL") or self.DEFAULT_SQLITE

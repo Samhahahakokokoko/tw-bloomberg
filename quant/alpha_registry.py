@@ -23,11 +23,13 @@ from enum import Enum
 from typing import Optional
 import asyncio
 
+from backend.utils.data_dir import data_file, write_json
+
 logger = logging.getLogger(__name__)
 
 DEAD_THRESHOLD  = 10    # 連續 N 天 IC < 0 → DEAD
 IC_WINDOW       = 30    # 計算 IC 均值的窗口（天）
-_CACHE_PATH     = os.path.join(os.path.dirname(__file__), "..", "alpha_registry_cache.json")
+_CACHE_PATH     = data_file("alpha_registry_cache.json")
 
 # 預設 alpha 清單（啟動時自動初始化）
 DEFAULT_ALPHAS = [
@@ -296,8 +298,7 @@ class AlphaRegistry:
     def _save_json(self) -> None:
         try:
             data = {name: rec.to_dict() for name, rec in self._alphas.items()}
-            with open(_CACHE_PATH, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
+            write_json(_CACHE_PATH, data)
         except Exception as e:
             logger.warning("[AlphaRegistry] JSON save failed: %s", e)
 

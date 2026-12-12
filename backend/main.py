@@ -15,7 +15,9 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 from .api.routes import router
-from .models.database import init_db
+from .models.database import init_db, settings
+from .utils.access_guard import AdminOnlyMiddleware
+from .utils.data_dir import DATA_DIR
 from .utils.scheduler import start_scheduler
 
 
@@ -95,6 +97,7 @@ async def lifespan(app: FastAPI):
     try:
         logger.info(f"Python {sys.version}")
         logger.info(f"CWD: {os.getcwd()}")
+        logger.info(f"User files: {DATA_DIR}")
         logger.info(f"sys.path: {sys.path[:3]}")
         logger.info("Initialising database...")
         await asyncio.wait_for(init_db(), timeout=30)
@@ -143,9 +146,11 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+app.add_middleware(AdminOnlyMiddleware, get_token=lambda: settings.admin_api_token)
+# Added last = outermost: the pages are served from this same origin, so no other site is allowed by default.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()],
     allow_methods=["*"],
     allow_headers=["*"],
 )

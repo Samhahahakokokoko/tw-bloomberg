@@ -24,6 +24,8 @@ import numpy as np
 import pandas as pd
 from scipy import stats as scipy_stats
 
+from backend.utils.data_dir import data_file
+
 logger = logging.getLogger(__name__)
 
 # ── 預設因子列表 ──────────────────────────────────────────────────────────────
@@ -37,7 +39,7 @@ DEFAULT_FACTORS = [
 IC_WINDOW    = 30   # 滾動 IC 計算窗口（天）
 FORWARD_DAYS = 5    # 預測未來 N 日報酬
 
-_CACHE_PATH = os.path.join(os.path.dirname(__file__), "..", "quant_factor_weights.json")
+_CACHE_PATH = str(data_file("quant_factor_weights.json"))
 
 
 @dataclass

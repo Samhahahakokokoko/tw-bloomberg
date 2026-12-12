@@ -104,12 +104,13 @@ async def _save_all(uid: str, entries: list) -> None:
 import os
 import re
 
-_JOURNAL_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "data", "journals")
+from backend.utils.data_dir import data_file, read_json, write_json
+
+_JOURNAL_DIR = data_file("journals")
 
 
 def _journal_path(uid: str) -> str:
     safe_uid = uid.replace("/", "_").replace("\\", "_")
-    os.makedirs(_JOURNAL_DIR, exist_ok=True)
     return os.path.join(_JOURNAL_DIR, f"{safe_uid}.json")
 
 
@@ -120,16 +121,11 @@ async def _file_append(uid: str, entry: dict) -> None:
 
 
 async def _file_load(uid: str) -> list:
-    try:
-        with open(_journal_path(uid), encoding="utf-8") as f:
-            return json.load(f)
-    except Exception as e:
-        return []
+    return read_json(_journal_path(uid), [])
 
 
 async def _file_save_all(uid: str, entries: list) -> None:
-    with open(_journal_path(uid), "w", encoding="utf-8") as f:
-        json.dump(entries, f, ensure_ascii=False, indent=2)
+    write_json(_journal_path(uid), entries)
 
 
 # ── Analysis ──────────────────────────────────────────────────────────────────

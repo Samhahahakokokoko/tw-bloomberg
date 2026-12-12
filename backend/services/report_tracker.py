@@ -2,7 +2,7 @@
 report_tracker.py — 選股歷史追蹤
 
 記錄每次選股系統選中哪些股票，並追蹤後續績效。
-使用獨立的 SQLite（./data/report_history.db）。
+使用獨立的 SQLite（<資料目錄>/report_history.db）。
 """
 
 from __future__ import annotations
@@ -14,7 +14,9 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
-DB_PATH = Path(os.getenv("REPORT_HISTORY_DB", "./data/report_history.db"))
+from backend.utils.data_dir import data_file
+
+DB_PATH = Path(os.getenv("REPORT_HISTORY_DB") or data_file("report_history.db"))
 DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 
 

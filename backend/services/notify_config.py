@@ -4,11 +4,11 @@
 可透過 LINE 指令 /notify on|off <job_id> 或 /notify list 管理。
 """
 from __future__ import annotations
-import json
-from pathlib import Path
 from loguru import logger
 
-_CONFIG_PATH = Path(__file__).parent.parent.parent / "data" / "notify_config.json"
+from backend.utils.data_dir import data_file, read_json, write_json
+
+_CONFIG_PATH = data_file("notify_config.json")
 
 # job_id → 顯示名稱（用於 /notify list）
 NOTIFY_LABELS: dict[str, str] = {
@@ -88,19 +88,17 @@ _state: dict[str, bool] = {}
 def _load() -> None:
     global _state
     try:
-        if _CONFIG_PATH.exists():
-            _state = json.loads(_CONFIG_PATH.read_text())
+        _state = read_json(_CONFIG_PATH, {})
     except Exception as e:
-        logger.debug(f"[notify_config] load failed: {e}")
+        logger.error(f"[notify_config] load failed: {e}")
         _state = {}
 
 
 def _save() -> None:
     try:
-        _CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
-        _CONFIG_PATH.write_text(json.dumps(_state))
+        write_json(_CONFIG_PATH, _state)
     except Exception as e:
-        logger.debug(f"[notify_config] save failed: {e}")
+        logger.error(f"[notify_config] save failed: {e}")
 
 
 def is_push_enabled(job_id: str) -> bool:

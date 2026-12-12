@@ -37,6 +37,8 @@ from typing import Optional
 
 import numpy as np
 
+from backend.utils.data_dir import ROOT, data_file, write_json
+
 logger = logging.getLogger(__name__)
 
 # ── 常數 ─────────────────────────────────────────────────────────────────────
@@ -53,7 +55,7 @@ WEIGHT_MIN        = 0.3    # 策略權重下限
 MIN_RECORDS_ADJUST = 5     # 至少需要 N 筆記錄才進行調整
 
 # 預設儲存路徑（可由環境變數覆蓋）
-DEFAULT_STORE_PATH = Path(os.getenv("QUANT_FEEDBACK_PATH", "./quant_feedback.json"))
+DEFAULT_STORE_PATH = Path(os.getenv("QUANT_FEEDBACK_PATH") or data_file("quant_feedback.json", seed=ROOT / "quant_feedback.json"))
 
 # 各策略初始權重（相對分數，最終會歸一化到 0~1）
 DEFAULT_STRATEGY_WEIGHTS: dict[str, float] = {
@@ -429,7 +431,7 @@ class FeedbackEngine:
             "saved_at":         datetime.utcnow().isoformat(),
         }
         try:
-            self.store_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            write_json(self.store_path, data)
         except Exception as e:
             logger.warning(f"[Feedback] 儲存失敗: {e}")
 

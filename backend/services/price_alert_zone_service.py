@@ -1,30 +1,16 @@
 """Price Alert Zone Service — 自選股支撐/壓力預警（每天最多推一次）"""
 from __future__ import annotations
 
-import json
-import os
 import time
 from datetime import date
 from loguru import logger
 
-_ZONE_FILE = os.path.join(os.path.dirname(__file__), "../../data/price_zones.json")
-_ALERT_LOG_FILE = os.path.join(os.path.dirname(__file__), "../../data/alert_log.json")
+from backend.utils.data_dir import data_file, read_json as _load_json, write_json as _save_json
+
+_ZONE_FILE = data_file("price_zones.json")
+_ALERT_LOG_FILE = data_file("alert_log.json")
 
 THRESHOLD_PCT = 0.03  # 3%
-
-
-def _load_json(path: str, default) -> dict | list:
-    try:
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    except Exception as e:
-        return default
-
-
-def _save_json(path: str, data) -> None:
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
 
 
 def set_price_zone(uid: str, code: str, support: float, resistance: float) -> dict:
