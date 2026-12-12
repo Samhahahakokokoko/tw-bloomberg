@@ -176,7 +176,7 @@ def test_damaged_paper_account_is_not_shown_as_a_new_one(monkeypatch, tmp_path):
 def test_old_rules_are_archived_and_bad_shapes_refused(monkeypatch, tmp_path):
     monkeypatch.setattr(data_dir, "DATA_DIR", tmp_path)
     data_dir.write_json(tmp_path / dj.PAPER_FILE, {"ideas": [{**IDEA, "state": {"status": "closed", "ret": 1}}]})
-    assert dj.load_paper()["ideas"] == [] and (tmp_path / "paper_account.rules1.json").exists()
+    assert dj.load_paper()["ideas"] == [] and len(list(tmp_path.glob("paper_account.rules1.*.json"))) == 1
     data_dir.write_json(tmp_path / dj.PAPER_FILE, [1])
     with pytest.raises(RuntimeError):
         dj.load_paper()
@@ -189,7 +189,16 @@ def test_an_idea_made_after_an_unseen_session_is_void():
 def test_split_does_not_unlock_a_limit_down_day():
     # 實際 112 → 跌停 101 鎖死；一拆二之後 Yahoo 改寫成 56 → 50.5
     p, b = bar(0, 56, 56, 56, 56), bar(1, 50.5, 50.5, 50.5, 50.5)
-    assert dj.locked_down(p, b, 2)
+    assert dj.locked_down(p, {**b, "u": 2}) and not dj.locked_down(p, b)      # 分割之後同樣價位就不是跌停
+
+
+def test_split_dates_decide_the_price_unit():
+    from zoneinfo import ZoneInfo
+    ts = [int(datetime(2026, 12, d, 9, tzinfo=ZoneInfo("Asia/Taipei")).timestamp()) for d in (10, 11)]
+    q = {k: [50, 50] for k in ("open", "high", "low", "close", "volume")}
+    ev = {"splits": {"x": dict(date=ts[1], numerator=2, denominator=1)}}
+    b = dj.parse_bars({"chart": {"result": [{"timestamp": ts, "events": ev, "indicators": {"quote": [q]}}]}})
+    assert [x["u"] for x in b] == [2, 1]
 
 
 def test_float_noise_does_not_miss_an_exact_level():
@@ -245,6 +254,19 @@ def test_sudden_market_closure_is_not_a_data_gap(monkeypatch, tmp_path):
     assert s["missing"] == [] and len(dj.load_paper()["ideas"]) == 1
 
 
+def test_one_source_with_the_day_means_it_was_open(monkeypatch, tmp_path):
+    now = datetime(2026, 12, 15, 7, 40, tzinfo=dj.TPE)
+    scan_with(monkeypatch, tmp_path, "2026-12-11", now, exchange="2026-12-11")
+    for f in tmp_path.iterdir():
+        f.write_text("{}" if f.name == dj.CALENDAR_FILE else '{"rules": %d, "ideas": []}' % dj.RULES, encoding="utf-8")
+
+    async def newer(c, code):
+        return [dict(d="2026-12-11", o=1, h=1, l=1, c=1, v=1, f=1.0), dict(d="2026-12-14", o=1, h=1, l=1, c=1, v=1, f=1.0)]
+    monkeypatch.setattr(dj, "bars_of", newer)
+    s = asyncio.run(dj.run_scan())
+    assert "12/14" in s["missing"][0] and dj.load_paper()["ideas"] == []
+
+
 def test_nothing_is_added_while_the_market_is_open(monkeypatch, tmp_path):
     s = scan_with(monkeypatch, tmp_path, "2026-12-11", datetime(2026, 12, 14, 11, 0, tzinfo=dj.TPE))
     assert dj.load_paper()["ideas"] == [] and s["missing"] == []
@@ -268,12 +290,15 @@ def test_a_finished_scan_is_not_repeated(monkeypatch, tmp_path):
     async def yes(*a):
         return True
 
+    ran = []
+
     async def never():
-        raise AssertionError("scanned twice")
+        ran.append(1)
+        return {"missing": []}
     monkeypatch.setattr(dj, "is_trading_day", yes)
     monkeypatch.setattr(dj, "run_scan", never)
     asyncio.run(dj.morning_scan_job(1))
-    assert dj.done_today(dj.load_paper()["scan"])
+    assert ran == []
 
 
 def test_incomplete_scan_is_retried(monkeypatch, tmp_path):

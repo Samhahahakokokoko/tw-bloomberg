@@ -70,13 +70,16 @@ def parse_bars(payload: dict, tz: str = "Asia/Taipei") -> list[dict]:
     d = payload["chart"]["result"][0]
     q = d["indicators"]["quote"][0]
     adj = (d["indicators"].get("adjclose") or [{}])[0].get("adjclose") or q["close"]
+    day = lambda t: datetime.fromtimestamp(t, ZoneInfo(tz)).date().isoformat()
+    splits = [(day(s["date"]), s["numerator"] / s["denominator"]) for s in (d.get("events") or {}).get("splits", {}).values()]
     out: dict[str, dict] = {}
     for i, t in enumerate(d.get("timestamp") or []):
         row = [q[k][i] for k in ("open", "high", "low", "close")]
         if any(v is None or v <= 0 for v in row) or adj[i] is None:
             continue
-        ds = datetime.fromtimestamp(t, ZoneInfo(tz)).date().isoformat()
-        out[ds] = dict(d=ds, o=row[0], h=row[1], l=row[2], c=row[3], v=q["volume"][i] or 0, f=adj[i] / row[3])
+        ds = day(t)
+        # u：分割後 Yahoo 會改寫舊價格，乘 u 才是當天真正的成交價
+        out[ds] = dict(u=math.prod(r for s, r in splits if ds < s), d=ds, o=row[0], h=row[1], l=row[2], c=row[3], v=q["volume"][i] or 0, f=adj[i] / row[3])
     return [out[k] for k in sorted(out)]
 
 
@@ -92,7 +95,7 @@ async def bars_of(c: httpx.AsyncClient, code: str) -> list[dict]:
     for suffix in (".TW", ".TWO"):
         try:
             b = parse_bars(await _json(c, f"https://query1.finance.yahoo.com/v8/finance/chart/{code}{suffix}",
-                                       params={"range": "1y", "interval": "1d"}))
+                                       params={"range": "1y", "interval": "1d", "events": "split"}))
             if b:
                 return completed(b, now_tpe())
         except Exception as e:
@@ -215,16 +218,17 @@ def _ref(p: dict, b: dict) -> float:
     return p["c"] * p["f"] / b["f"]
 
 
-def limit_up_open(p: dict, b: dict, unit: float = 1) -> bool:
-    """unit：分割後 Yahoo 會改寫舊價格，乘回去才是當天真正的成交價；兩種單位有一個是漲停就算。"""
-    ups = [(u, limits(_ref(p, b) * u)[0]) for u in (1, unit)]
-    return any(b["o"] * u >= up - _tick(up) / 2 for u, up in ups)
+def limit_up_open(p: dict, b: dict) -> bool:
+    u = b.get("u", 1)
+    up = limits(_ref(p, b) * u)[0]
+    return b["o"] * u >= up - _tick(up) / 2
 
 
-def locked_down(p: dict, b: dict, unit: float = 1) -> bool:
+def locked_down(p: dict, b: dict) -> bool:
     """整天鎖跌停，賣不掉。"""
-    downs = [(u, limits(_ref(p, b) * u)[1]) for u in (1, unit)]
-    return b["h"] == b["l"] and any(b["c"] * u <= down + _tick(down) / 2 for u, down in downs)
+    u = b.get("u", 1)
+    down = limits(_ref(p, b) * u)[1]
+    return b["h"] == b["l"] and b["c"] * u <= down + _tick(down) / 2
 
 
 def replay(idea: dict, bars: list[dict], sessions: list[str] | None = None) -> dict:
@@ -237,10 +241,9 @@ def replay(idea: dict, bars: list[dict], sessions: list[str] | None = None) -> d
     base = next((b for b in bars if b["d"] == idea["d"]), None)
     if base is None:
         raise ValueError("no bar for the day the idea was made")
-    unit = idea["close"] / base["c"]
-    k0 = unit / base["f"]
+    k0 = idea["close"] / base["c"] / base["f"]
     made = idea.get("made", "")[:10]
-    if any(idea["d"] < b["d"] < made for b in bars):       # 建立之前其實還有一個交易日，等於事後補記
+    if any(idea["d"] < d < made for d in [*(b["d"] for b in bars), *(sessions or [])]):       # 建立之前其實還有一個交易日，等於事後補記
         return {"status": "void", "scale": 1.0}
     raw = [b for b in bars if b["d"] > idea["d"]]
     gap = False
@@ -259,14 +262,14 @@ def replay(idea: dict, bars: list[dict], sessions: list[str] | None = None) -> d
         return {**res, "status": "expired" if len(x) >= PENDING_DAYS else "watch"}
     if entry >= len(x):
         return {**res, "status": "armed"}
-    if limit_up_open(raw[entry - 1], raw[entry], unit):
+    if limit_up_open(raw[entry - 1], raw[entry]):
         return {**res, "status": "skipped", "why": "漲停買不到"}
     e, stop = x[entry]["o"], idea["stop"]
     if e <= stop + eps or e >= idea["t2"] - eps:
         return {**res, "status": "skipped", "why": "開盤跳空超出範圍"}
     res |= {"entry": e, "entry_d": x[entry]["d"]}
     for k, b in enumerate(x[entry:]):
-        locked = locked_down(raw[entry + k - 1], raw[entry + k], unit)
+        locked = locked_down(raw[entry + k - 1], raw[entry + k])
         out = None
         if b["o"] >= idea["t2"] - eps or (b["o"] <= stop + eps and not locked):
             out = b["o"]
@@ -311,7 +314,7 @@ def load_paper() -> dict:
     if not (isinstance(paper, dict) and isinstance(paper.get("ideas"), list) and all(isinstance(i, dict) and "state" in i for i in paper["ideas"])):
         raise RuntimeError("paper account file is damaged")
     if paper.get("rules") != RULES:                    # 舊規則的紀錄封存，不混在一起算
-        path.replace(path.with_name(f"paper_account.rules{paper.get('rules', 1)}.json"))
+        path.replace(path.with_name(f"paper_account.rules{paper.get('rules', 1)}.{now_tpe():%Y%m%d%H%M%S%f}.json"))
         logger.warning("[judgement] rules changed: the old paper account is archived, counting restarts")
         return {"rules": RULES, "ideas": [], "scan": {}}
     return {"scan": {}, **paper}
@@ -342,7 +345,14 @@ async def run_scan() -> dict:
         scan: dict = {"made": now.isoformat(timespec="minutes"), "market": market_risk(market), "missing": []}
         cal = await closed_days(c)
         session, expected = market[-1]["d"], last_session(now, cal)
-        if session < expected and await _exchange_day(c) == session:      # 證交所自己也沒有那天的資料 = 臨時停市
+        bench: list[dict] = []
+        try:
+            bench = await bars_of(c, "0050")
+        except Exception as e:
+            logger.warning(f"[judgement] 0050: {type(e).__name__}")
+            scan["missing"].append("0050 對照")
+        # 大盤、0050、證交所三邊都停在同一天，才當成臨時停市
+        if session < expected and bench and bench[-1]["d"] == session and await _exchange_day(c) == session:
             off = [d for d in session_list(session, expected, cal) if d > session]
             logger.warning(f"[judgement] exchange has no data for {off}: treated as closed")
             mark_closed(off)
@@ -350,12 +360,6 @@ async def run_scan() -> dict:
             expected = last_session(now, cal)
         ideas = paper["ideas"]
 
-        bench: list[dict] = []
-        try:
-            bench = await bars_of(c, "0050")
-        except Exception as e:
-            logger.warning(f"[judgement] 0050: {type(e).__name__}")
-            scan["missing"].append("0050 對照")
         for it in ideas:
             st = it["state"]
             if st["status"] in ACTIVE:
@@ -688,7 +692,11 @@ async def closing_lines() -> str:
         return ""
     out, today = [], now_tpe().date().isoformat()
     async with httpx.AsyncClient(timeout=20) as c:
-        cal, bench = await closed_days(c), await bars_of(c, "0050")
+        cal, bench = await closed_days(c), []
+        try:
+            bench = await bars_of(c, "0050")
+        except Exception as e:
+            logger.warning(f"[judgement] 0050: {type(e).__name__}")
         market = completed(await index_bars(c, "%5ETWII", "Asia/Taipei"), now_tpe())
         for i in ideas:
             try:
