@@ -4,6 +4,7 @@ import asyncio
 import time
 from collections import defaultdict
 from collections.abc import Sequence
+from uuid import uuid4
 from typing import Any
 
 import httpx
@@ -19,7 +20,7 @@ MULTICAST_URL = "https://api.line.me/v2/bot/message/multicast"
 _monthly_push_counts: dict[str, int] = defaultdict(int)
 
 # 可重試的 LINE API 狀態碼（速率限制 / 暫時不可用）
-_RETRYABLE_STATUS = {429, 502, 503}
+_RETRYABLE_STATUS = {429, 500, 502, 503}
 _RETRY_DELAY = 3.0   # seconds
 _MAX_RETRIES = 1     # 最多補試 1 次
 
@@ -58,13 +59,15 @@ async def _post_line_message(
     client: httpx.AsyncClient | None = None,
     timeout: float = 20,
     context: str = "line",
+    retry_key: str | None = None,
 ) -> bool:
     access_token = token or settings.line_channel_access_token
     if not access_token:
         logger.warning(f"[{context}] LINE push skipped: channel access token missing")
         return False
 
-    headers = {"Authorization": f"Bearer {access_token}"}
+    # 同一把重試鍵重送，LINE 只會送出一次（24 小時內）
+    headers = {"Authorization": f"Bearer {access_token}", "X-Line-Retry-Key": retry_key or str(uuid4())}
     target = payload.get("to")
     target_label = f"{len(target)} users" if isinstance(target, list) else _mask_target(str(target or ""))
 
@@ -83,6 +86,10 @@ async def _post_line_message(
 
             if response.is_success:
                 _record_push(_n_messages_from_payload(payload))
+                return True
+
+            if response.status_code == 409:      # 這把重試鍵之前已經被接受
+                logger.info(f"[{context}] LINE already accepted this message")
                 return True
 
             if response.status_code in _RETRYABLE_STATUS and attempt < _MAX_RETRIES:
@@ -112,6 +119,7 @@ async def push_line_messages(
     client: httpx.AsyncClient | None = None,
     timeout: float = 20,
     context: str = "line.push",
+    retry_key: str | None = None,
 ) -> bool:
     return await _post_line_message(
         PUSH_URL,
@@ -120,6 +128,7 @@ async def push_line_messages(
         client=client,
         timeout=timeout,
         context=context,
+        retry_key=retry_key,
     )
 
 

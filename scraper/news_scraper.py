@@ -181,14 +181,16 @@ def _strip_html(html: str) -> str:
 
 
 def _parse_date(date_str: str) -> Optional[datetime]:
+    """來源時間換成台北時間（不帶時區）；來源沒寫時區就當成台北時間。"""
     from email.utils import parsedate_to_datetime
-    try:
-        return parsedate_to_datetime(date_str).replace(tzinfo=None)
-    except Exception:
+    from zoneinfo import ZoneInfo
+    for parse in (parsedate_to_datetime, lambda s: datetime.fromisoformat(s.strip().replace("Z", "+00:00"))):
         try:
-            return datetime.strptime(date_str[:19], "%Y-%m-%dT%H:%M:%S")
+            d = parse(date_str)
+            return d.astimezone(ZoneInfo("Asia/Taipei")).replace(tzinfo=None) if d.tzinfo else d
         except Exception:
-            return None
+            continue
+    return None
 
 
 async def _analyze_sentiment(text: str, api_key: str) -> tuple[str, float]:

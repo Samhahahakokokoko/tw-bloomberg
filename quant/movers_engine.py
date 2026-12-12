@@ -176,17 +176,13 @@ class MoversEngine:
 
             # ── 外資/法人淨買：優先 foreign_net_5d（chip_5d 別名）──────────────
             f_days   = int(g("foreign_buy_days", 0))
-            foreign5 = g("foreign_net_5d", g("chip_5d", g("foreign_net", f_days * 300)))
+            foreign5 = g("foreign_net_5d", g("chip_5d", 0))   # 沒有就是 0，不用買超天數去推
             trust5   = g("trust_net", 0)
 
-            # ── 5日報酬：優先 ret_5d_approx（screener 計算的估算值）────────────
-            ret_5d = g("ret_5d", g("ret_5d_approx", 0.0))
-            if ret_5d == 0.0:
-                chg = g("change_pct", 0) / 100
-                slope = g("ma20_slope", 0)
-                # 備援：今日漲幅×2 + 斜率補正；若 model_score 高也補一點動能
-                model_s = g("model_score", g("confidence", 0))
-                ret_5d = chg * 2.0 + slope * 0.005 + max(model_s - 60, 0) * 0.0002
+            # ── 5日報酬：只用真的值。「今日漲幅 × 2」不是五日報酬，沒有就不列 ──
+            ret_5d = g("ret_5d", None)
+            if ret_5d is None:
+                return None
 
             ret_1m  = ret_5d * 4
             ret_3m  = ret_5d * 10
@@ -217,7 +213,7 @@ class MoversEngine:
                 return None
             # 法人條件改為可選：有法人買超加分，但不強制排除
 
-            score = self._calc_score(ret_5d, vol_r, max(foreign5, f_days * 200), dist)
+            score = self._calc_score(ret_5d, vol_r, foreign5, dist)
             stage = ("early_breakout" if ret_5d < 0.08 and dist < 0.06
                      else "trend_continuation")
 
@@ -300,7 +296,7 @@ class MoversEngine:
 
     def format_report(self, results: list[MoverResult]) -> str:
         if not results:
-            return "🔍 今日無明顯動能啟動股票"
+            return "🔍 動能排名暫停：目前沒有真正的五日報酬資料，不用估算值排名"
         early = [r for r in results if r.stage == "early_breakout"]
         trend = [r for r in results if r.stage == "trend_continuation"]
         lines = [

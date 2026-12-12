@@ -55,14 +55,60 @@ def test_locked_limit_down_cannot_be_sold():
 
 
 def test_limit_up_open_is_not_bought_and_ideas_expire():
-    assert run((96, 101, 95, 101), (110.6, 111, 110, 111))["status"] == "skipped"
+    assert run((96, 101, 95, 101), (111, 111, 110, 111))["status"] == "skipped"
     assert run(*[(95, 96, 94, 95)] * dj.PENDING_DAYS)["status"] == "expired"
 
 
-def test_split_rescales_the_frozen_levels():
-    half = [{**b, **{k: b[k] / 2 for k in "ohlc"}} for b in [BASE, bar(1, 96, 101, 95, 101), bar(2, 102, 103, 89, 95)]]
-    r = dj.replay(IDEA, half)
-    assert (r["entry"], r["exit"]) == (51, 45)
+def test_split_keeps_the_trade_and_rescales_what_is_shown():
+    rows = [BASE, bar(1, 96, 101, 95, 101), bar(2, 102, 103, 89, 95)]
+    half = [{**b, **{k: b[k] / 2 for k in "ohlc"}} for b in rows]
+    a, b = dj.replay(IDEA, rows), dj.replay(IDEA, half)
+    assert (b["entry"], b["exit"], b["ret"]) == (a["entry"], a["exit"], a["ret"]) and b["scale"] == pytest.approx(0.5)
+
+
+def test_cash_dividend_is_not_a_loss_and_does_not_hit_the_stop():
+    # 除息 10 元：102 → 92 開，還原後沒有跌；股價 89 低於凍結停損 90，但還原後約 98.7
+    f = 92 / 102
+    rows = [{**BASE, "f": f}, {**bar(1, 96, 101, 95, 101), "f": f}, {**bar(2, 102, 103, 99, 102), "f": f}, bar(3, 92, 93, 89, 92)]
+    r = dj.replay(IDEA, rows)
+    assert r["status"] == "open" and r["ret"] == pytest.approx(-dj.COST) and r["scale"] == pytest.approx(f)
+
+
+def test_a_missing_session_freezes_the_idea_instead_of_using_a_later_day():
+    days = [bar(i, 1, 1, 1, 1)["d"] for i in range(4)]
+    bars = [BASE, bar(1, 96, 101, 95, 101), bar(3, 102, 103, 89, 95)]
+    r = dj.replay(IDEA, bars, days)
+    assert r["status"] == "armed" and r["gap"]
+    full = dj.replay(IDEA, bars[:2] + [bar(2, 102, 103, 99, 100)] + bars[2:], days)
+    assert full["status"] == "closed" and "gap" not in full
+
+
+def test_open_beyond_the_second_target_fills_before_a_later_stop():
+    r = run((96, 101, 95, 101), (102, 111, 101, 110), (120, 121, 101, 103))
+    assert r["exit"] == 120
+
+
+def test_exchange_limits_use_ticks_not_a_flat_percentage():
+    assert dj.limits(101) == (pytest.approx(111), pytest.approx(90.9))
+    assert dj.limits(33.35) == (pytest.approx(36.65), pytest.approx(30.05))
+    p = bar(0, 1, 1, 1, 100)
+    assert not dj.limit_up_open(p, bar(1, 109.6, 110, 109, 110)) and not dj.limit_up_open(p, bar(1, 109.5, 110, 109, 110))
+    assert dj.limit_up_open(p, bar(1, 110, 110, 109, 110))
+
+
+def test_locked_limit_down_on_the_last_day_is_sold_on_the_next_tradable_day():
+    hold = [(102, 104, 99.5, 100)] * (dj.HOLD_DAYS - 1)
+    idea = {**IDEA, "stop": 80}
+    rows = [BASE] + [bar(i + 1, *r) for i, r in enumerate([(96, 101, 95, 101), *hold, (90, 90, 90, 90), (88, 89, 87, 88.5)])]
+    assert dj.replay(idea, rows[:-1])["status"] == "open"
+    r = dj.replay(idea, rows)
+    assert r["status"] == "closed" and r["exit"] == 88.5
+
+
+def test_benchmark_average_uses_the_same_trades():
+    st = lambda ret, b: {"state": {"status": "closed", "ret": ret, "bench": b}}
+    s = dj.paper_stats([st(.30, None), st(-.10, .05)])
+    assert (s["pairs"], s["pair_avg"], s["bench"]) == (1, -.10, .05) and "1 筆：策略 -10.0%，0050 +5.0%" in dj.paper_text([st(.30, None), st(-.10, .05)])
 
 
 def test_time_limit_exits_at_the_close():
@@ -76,12 +122,24 @@ def test_unfinished_day_is_ignored_until_the_close():
     assert len(dj.completed(rows, datetime(2026, 12, 14, 15, 0))) == 2
 
 
-def test_holidays(monkeypatch):
+def test_holidays(monkeypatch, tmp_path):
+    monkeypatch.setattr(data_dir, "DATA_DIR", tmp_path)
     async def fake(c, url, **kw):
         return [{"Date": "1160101", "Name": "開國紀念日"}, {"Date": "1160104", "Name": "國曆新年開始交易日"}]
     monkeypatch.setattr(dj, "_json", fake)
     open_ = lambda *d: asyncio.run(dj.is_trading_day(None, date(*d)))
     assert not open_(2027, 1, 1) and open_(2027, 1, 4) and not open_(2026, 12, 25) and not open_(2026, 12, 13) and open_(2026, 12, 14)
+
+
+    assert open_(2028, 1, 4) is None
+    cal = asyncio.run(dj.closed_days(None))
+    assert dj.last_session(datetime(2026, 12, 28, 7, 40), cal) == "2026-12-24"
+    assert dj.last_session(datetime(2026, 12, 14, 15, 0), cal) == "2026-12-14"
+
+    async def down(*a, **k):
+        raise RuntimeError("down")
+    monkeypatch.setattr(dj, "_json", down)
+    assert not open_(2027, 1, 1)          # 用上次存的
 
 
 def test_no_order_is_suggested_without_a_qualified_strategy():
@@ -98,6 +156,187 @@ def test_message_survives_every_source_failing(monkeypatch, tmp_path):
         monkeypatch.setattr(dj, f, boom)
     t = asyncio.run(dj.build_message("u"))
     assert "今天不做新單" in t and t.count("抓不到資料") == 4 and "今天還沒有資料" in t and "不保證獲利" in t
+
+
+def test_long_message_keeps_the_disclaimer():
+    t = dj.fit(["頭", "👀" * 2000, "尾" * 3000], "不保證獲利")
+    assert dj._units(t) <= 4900 and t.startswith("頭") and t.endswith("不保證獲利") and "沒列出" in t and "尾" not in t
+
+
+def test_damaged_paper_account_is_not_shown_as_a_new_one(monkeypatch, tmp_path):
+    monkeypatch.setattr(data_dir, "DATA_DIR", tmp_path)
+    (tmp_path / dj.PAPER_FILE).write_text("{oops", encoding="utf-8")
+    for _ in range(2):
+        with pytest.raises(RuntimeError):
+            dj.load_paper()
+
+
+def scan_with(monkeypatch, tmp_path, last, now):
+    """大盤最後一根是 last、現在是 now，個股都正常時跑一次掃描。"""
+    monkeypatch.setattr(data_dir, "DATA_DIR", tmp_path)
+    days = [d for d in (date.fromisoformat(last) - timedelta(days=i) for i in range(400)) if d.weekday() < 5][::-1]
+    mk = [dict(d=d.isoformat(), o=1, h=1, l=1, c=1, v=1, f=1.0) for d in days]
+
+    async def index(*a, **k):
+        return mk
+
+    async def bars(*a, **k):
+        return mk
+
+    async def cal(c):
+        return set(), {2026}
+
+    async def cand(*a):
+        return [dict(code="2330", name="x", close=1, trigger=2, stop=.5, t1=3, t2=4, rs=1)], 0
+    for k, v in dict(index_bars=index, bars_of=bars, closed_days=cal, _candidates=cand, now_tpe=lambda: now).items():
+        monkeypatch.setattr(dj, k, v)
+    return asyncio.run(dj.run_scan())
+
+
+def test_stale_market_adds_no_backdated_ideas(monkeypatch, tmp_path):
+    s = scan_with(monkeypatch, tmp_path, "2026-12-11", datetime(2026, 12, 15, 7, 40, tzinfo=dj.TPE))
+    assert dj.load_paper()["ideas"] == [] and "12/14" in s["missing"][0]
+
+
+def test_current_market_adds_ideas(monkeypatch, tmp_path):
+    s = scan_with(monkeypatch, tmp_path, "2026-12-11", datetime(2026, 12, 14, 7, 40, tzinfo=dj.TPE))
+    i = dj.load_paper()["ideas"][0]
+    assert s["missing"] == [] and (i["d"], i["made"][:10]) == ("2026-12-11", "2026-12-14")
+
+
+def test_incomplete_scan_is_retried(monkeypatch):
+    n = []
+
+    async def scan():
+        n.append(1)
+        return {"missing": ["x"] if len(n) < 2 else []}
+
+    async def yes(*a):
+        return True
+
+    async def nap(*a):
+        pass
+    monkeypatch.setattr(dj, "run_scan", scan)
+    monkeypatch.setattr(dj, "is_trading_day", yes)
+    monkeypatch.setattr(dj.asyncio, "sleep", nap)
+    asyncio.run(dj.morning_scan_job())
+    assert len(n) == 2
+
+
+def test_restart_catches_up_only_inside_the_window():
+    at = lambda h, m: datetime(2026, 12, 14, h, m)
+    assert dj.catch_up_steps(at(7, 0), False) == (False, False)
+    assert dj.catch_up_steps(at(7, 41), False) == (True, False)
+    assert dj.catch_up_steps(at(8, 46), False) == (True, True)
+    assert dj.catch_up_steps(at(8, 46), True) == (False, True)
+    assert dj.catch_up_steps(at(14, 0), False) == (False, False)
+
+
+def push_env(monkeypatch, tmp_path, answers):
+    """真的用一個 SQLite 跑推播；answers 是 LINE 依序回覆的狀態碼。"""
+    import httpx
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from backend.models import database
+    from backend.models.models import PushLog, Subscriber
+    from backend.services import line_push, notify_config
+    eng = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 't.db'}")
+    ses = async_sessionmaker(eng, expire_on_commit=False)
+
+    async def make():
+        async with eng.begin() as c:
+            for t in (PushLog.__table__, Subscriber.__table__):
+                await c.run_sync(t.create)
+        async with ses() as db:
+            db.add(Subscriber(line_user_id="U1", subscribed_morning=True))
+            await db.commit()
+    asyncio.run(make())
+    keys = []
+
+    def reply(req):
+        keys.append(req.headers["X-Line-Retry-Key"])
+        return httpx.Response(answers.pop(0), json={})
+    real = httpx.AsyncClient
+
+    async def yes(*a):
+        return True
+
+    async def msg(uid):
+        return "x"
+
+    async def nap(*a):
+        pass
+    monkeypatch.setattr(database, "AsyncSessionLocal", ses)
+    monkeypatch.setattr(line_push.httpx, "AsyncClient", lambda **k: real(transport=httpx.MockTransport(reply)))
+    monkeypatch.setattr(line_push.settings, "line_channel_access_token", "test")
+    monkeypatch.setattr(notify_config, "is_quiet_mode", lambda: False)
+    monkeypatch.setattr(dj, "is_trading_day", yes)
+    monkeypatch.setattr(dj, "build_message", msg)
+    monkeypatch.setattr(line_push.asyncio, "sleep", nap)
+    return keys
+
+
+def test_a_failed_send_can_be_repeated_and_a_sent_one_is_not(monkeypatch, tmp_path):
+    keys = push_env(monkeypatch, tmp_path, [400, 200])
+    with pytest.raises(RuntimeError):
+        asyncio.run(dj.push_all())
+    assert asyncio.run(dj.push_all()) == 1 and asyncio.run(dj.push_all()) == 0
+    assert len(keys) == 2 and len(set(keys)) == 1
+
+
+def test_a_lost_answer_is_not_sent_twice(monkeypatch, tmp_path):
+    keys = push_env(monkeypatch, tmp_path, [500, 409])      # 第一次其實有收到，重送時 LINE 回 409
+    assert asyncio.run(dj.push_all()) == 1 and len(set(keys)) == 1
+
+
+def test_closing_report_uses_the_paper_rules():
+    assert "沒買到（漲停買不到）" in dj.closing_tag(run((96, 101, 95, 101), (111, 111, 110, 111)))
+    assert "模擬出場" in dj.closing_tag(run((96, 101, 95, 101), (102, 121, 101, 118)))
+    assert "模擬持有" in dj.closing_tag(run((96, 101, 95, 101), (102, 103, 99, 100)))
+
+
+def test_us_day_in_progress_is_left_out():
+    rows = [dict(d="2026-12-11"), dict(d="2026-12-14")]
+    assert len(dj.us_completed(rows, datetime(2026, 12, 15, 2, 0, tzinfo=dj.TPE))) == 1
+    assert len(dj.us_completed(rows, datetime(2026, 12, 15, 7, 40, tzinfo=dj.TPE))) == 2
+
+
+def test_mood_without_data_is_refused(monkeypatch):
+    from backend.services import market_sentiment as ms
+    from backend.services import twse_service as tw
+
+    async def none():
+        return {}
+
+    def down(*a, **k):
+        raise RuntimeError("offline")
+    monkeypatch.setattr(tw, "fetch_market_overview", none)
+    monkeypatch.setattr("httpx.AsyncClient", down)
+    monkeypatch.setattr(ms, "_cache", {})
+    with pytest.raises(RuntimeError, match="資料不足"):
+        asyncio.run(ms.get_sentiment_score())
+    t = ms.format_sentiment(dict(score=60, label="中性", icon="", factors={"taiex": ""}))
+    assert "倉位：" not in t and "不是倉位建議" in t
+
+
+def test_movers_without_real_five_day_data_are_not_ranked():
+    from quant.movers_engine import MoversEngine
+    row = dict(code="2330", name="台積電", close=100, change_pct=3, volume=5000, foreign_buy_days=4, ret_5d_approx=.06, vol_ratio=2)
+    assert MoversEngine()._eval(row) is None
+    m = MoversEngine()._eval({**row, "ret_5d": .06, "ma20": 98, "ma60": 95})
+    assert m and m.foreign_buy_5d == 0
+
+
+def test_analyst_codes_need_evidence_and_negation_is_not_bullish():
+    assert yt.mentioned(["9999", "2330"], "今天聊 2330") == ["2330"]
+    assert yt._rule_based_analysis("不要買進 2330", "")["sentiment"] == "neutral"
+    assert yt._rule_based_analysis("逢低買 2330", "")["sentiment"] == "bullish"
+
+
+def test_news_time_is_stored_in_taipei_time():
+    from scraper.news_scraper import _parse_date
+    want = datetime(2026, 12, 14, 7, 0)
+    assert _parse_date("Sun, 13 Dec 2026 23:00:00 GMT") == want and _parse_date("2026-12-13T23:00:00Z") == want
+    assert _parse_date("Mon, 14 Dec 2026 07:00:00 +0800") == want and _parse_date("2026-12-14T07:00:00") == want
 
 
 def test_failed_market_download_keeps_the_old_files(monkeypatch, tmp_path):
@@ -149,4 +388,4 @@ def test_scheduler_has_the_scan_and_both_pushes():
         sch.shutdown(wait=False)
         return ids
     ids = asyncio.run(jobs())
-    assert {"judgement_scan", "compact_morning", "closing_summary"} <= ids and "agent_c_decision" not in ids
+    assert {"judgement_scan", "compact_morning", "closing_summary"} <= ids and "agent_c_decision" not in ids and "judgement_catch_up" in ids

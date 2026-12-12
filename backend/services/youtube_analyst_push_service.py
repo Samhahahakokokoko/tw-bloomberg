@@ -27,7 +27,7 @@ async def run_morning_check() -> dict:
     from .youtube_channel_seed import ensure_channels_seeded, TRACKED_CHANNELS
     from .youtube_alpha_engine import (
         fetch_channel_videos, fetch_transcript, analyze_with_claude, save_analyst_calls,
-        process_analyst_videos, VideoAnalysis, clean_codes, find_codes
+        process_analyst_videos, VideoAnalysis, clean_codes, find_codes, mentioned
     )
 
     # 確保頻道已入庫
@@ -71,7 +71,7 @@ async def run_morning_check() -> dict:
                 latest["title"], latest.get("description", ""), transcript
             )
             head   = latest["title"] + " " + latest.get("description", "")
-            stocks = clean_codes(analysis.get("stocks", []), head + " " + transcript) or find_codes(head)
+            stocks = mentioned(clean_codes(analysis.get("stocks", []), head + " " + transcript), head + " " + transcript) or find_codes(head)
 
             va = VideoAnalysis(
                 video_id   = vid_id,

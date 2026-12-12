@@ -40,6 +40,7 @@ async def generate_closing_summary(uid: str) -> str:
             parts += ["─" * 16, lines]
     except Exception as e:
         logger.warning(f"[closing_summary] watch list: {e}")
+        parts += ["─" * 16, "👀 模擬觀察股：今天抓不到資料"]
 
     # ── 2. 法人動向重點（從 TWSE T86 取今日三大法人買賣超前3名）────
     try:
@@ -117,7 +118,7 @@ async def push_closing_summary_all() -> None:
     import httpx
     from .daily_judgement import is_trading_day, now_tpe
     async with httpx.AsyncClient(timeout=20) as c:
-        if not await is_trading_day(c, now_tpe().date()):
+        if await is_trading_day(c, now_tpe().date()) is False:
             logger.info("[closing_summary] 今天休市，跳過推播")
             return
     from ..models.database import AsyncSessionLocal
@@ -142,11 +143,12 @@ async def push_closing_summary_all() -> None:
         {"type": "action", "action": {"type": "message", "label": "🔍 選股",   "text": "/screen"}},
     ]}
 
+    sent = 0
     async with httpx.AsyncClient(timeout=30) as c:
         for sub in subs:
             try:
                 text = await generate_closing_summary(sub.line_user_id)
-                await push_line_messages(
+                sent += await push_line_messages(
                     sub.line_user_id,
                     [{"type": "text", "text": text[:4800], "quickReply": qr}],
                     client=c, context="closing_summary",
@@ -154,4 +156,4 @@ async def push_closing_summary_all() -> None:
             except Exception as e:
                 logger.warning(f"[closing_summary] push failed {sub.line_user_id[:8]}: {e}")
 
-    logger.info(f"[closing_summary] 完成推播，{len(subs)} 位訂閱者")
+    logger.info(f"[closing_summary] 送達 LINE {sent}/{len(subs)} 位訂閱者")

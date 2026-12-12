@@ -297,7 +297,8 @@ async def get_stock_analyst_detail(stock_id: str, days: int = 14) -> dict | None
             .where(AnalystCall.date >= cutoff)
             .order_by(AnalystCall.date.desc())
         )
-        calls = r.scalars().all()
+        from .youtube_alpha_engine import clean_codes
+        calls = [c for c in r.scalars().all() if clean_codes([c.stock_id], c.source_title or "")]
         if not calls:
             return None
 

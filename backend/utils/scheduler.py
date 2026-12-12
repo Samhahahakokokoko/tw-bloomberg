@@ -774,7 +774,14 @@ def start_scheduler() -> AsyncIOScheduler:
     scheduler.add_job(
         _run_compact_morning,
         CronTrigger(day_of_week="mon-fri", hour=8, minute=45, timezone="Asia/Taipei"),
-        id="compact_morning", replace_existing=True,
+        id="compact_morning", replace_existing=True, misfire_grace_time=3600,
+    )
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    # 重啟跨過 07:40 或 08:45 就補跑一次（已送過的不會重複）
+    scheduler.add_job(
+        _run_judgement_catch_up, "date", run_date=datetime.now(ZoneInfo("Asia/Taipei")) + timedelta(seconds=60),
+        id="judgement_catch_up", replace_existing=True, misfire_grace_time=600,
     )
     # ── 精簡推播：15:00 收盤總結 ──────────────────────────────────────────────
     scheduler.add_job(
@@ -858,6 +865,15 @@ def _apply_line_quota_safe_mode(scheduler: AsyncIOScheduler) -> None:
         f"[Scheduler] 精簡模式：已停用 {len(removed)} 個選配推播任務。"
         f"使用 /notify list 查看，/notify on <job> 恢復個別推播。"
     )
+
+
+async def _run_judgement_catch_up():
+    from ..services.daily_judgement import catch_up
+    try:
+        await catch_up()
+    except Exception as e:
+        logger.error(f"[Scheduler] judgement catch-up failed: {e}")
+        await _push_failure_alert("今日判斷補送", e)
 
 
 async def _run_judgement_scan():

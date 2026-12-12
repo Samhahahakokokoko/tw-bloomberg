@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import html
+import math
 import re
 import time
+import uuid
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -22,16 +24,19 @@ from ..utils.data_dir import data_file, read_json, write_json
 TPE = ZoneInfo("Asia/Taipei")
 OPENAPI = "https://openapi.twse.com.tw/v1"
 UA = {"User-Agent": "Mozilla/5.0"}
-SCAN_FILE, PAPER_FILE = "daily_scan.json", "paper_account.json"
+PAPER_FILE, CALENDAR_FILE = "paper_account.json", "market_calendar.json"
 
 # 通過完整驗證（含 >=50 筆紙上前瞻）的策略才可以加進來。2026-12-13 的 8 項測試全部未通過。
 QUALIFIED_STRATEGIES: tuple[str, ...] = ()
 
 UNIVERSE, MAX_WATCH, MAX_ATR = 170, 5, 0.08
+MAX_FAILED = 8                       # 超過 5% 抓不到，排名就不可信
+ACTIVE = ("watch", "armed", "open")
 COST = 0.00785                       # 手續費 0.1425%x2 + 證交稅 0.3% + 滑價 0.1%x2
+ETF_COST = 0.00585                   # 0050 對照組：證交稅 0.1%，其餘相同
 PENDING_DAYS, HOLD_DAYS, PAPER_GOAL = 10, 40, 50
 # 開放 API 在年底只給下一年度，本年剩下的休市日寫在這裡
-EXTRA_HOLIDAYS = {"2026-12-25"}
+EXTRA_HOLIDAYS, EXTRA_YEARS = {"2026-12-25"}, {2026}
 NEWS_WORDS = ("台股", "美股", "外資", "台積", "聯準會", "升息", "降息", "央行", "台指", "半導體", "輝達", "大盤", "投信", "關稅", "台幣", "新台幣")
 
 
@@ -99,17 +104,38 @@ async def index_bars(c: httpx.AsyncClient, symbol: str, tz: str, rng: str = "2y"
                                   params={"range": rng, "interval": "1d"}), tz)
 
 
-async def is_trading_day(c: httpx.AsyncClient, d: date) -> bool:
-    if d.weekday() >= 5 or d.isoformat() in EXTRA_HOLIDAYS:
-        return False
+async def closed_days(c: httpx.AsyncClient) -> tuple[set[str], set[int]]:
+    """(休市日, 有資料的年度)。抓不到就用上次存下來的。"""
+    path = data_file(CALENDAR_FILE)
+    known = read_json(path, {})
     try:
-        roc = f"{d.year - 1911}{d:%m%d}"
         for r in await _json(c, f"{OPENAPI}/holidaySchedule/holidaySchedule"):
-            if r.get("Date") == roc:
-                return "交易日" in r.get("Name", "")
+            raw = str(r.get("Date", ""))
+            d = f"{int(raw[:-4]) + 1911}-{raw[-4:-2]}-{raw[-2:]}"
+            known[d] = "交易日" in r.get("Name", "")          # 「開始交易日」「最後交易日」有開盤
+        write_json(path, known)
     except Exception as e:
-        logger.warning(f"[judgement] holiday list unavailable, assume open: {type(e).__name__}")
-    return True
+        logger.warning(f"[judgement] holiday list unavailable, use the saved one: {type(e).__name__}")
+    return {d for d, is_open in known.items() if not is_open} | EXTRA_HOLIDAYS, {int(d[:4]) for d in known} | EXTRA_YEARS
+
+
+def _open(d: date, cal: tuple[set[str], set[int]]) -> bool | None:
+    if d.weekday() >= 5 or d.isoformat() in cal[0]:
+        return False
+    return True if d.year in cal[1] else None
+
+
+async def is_trading_day(c: httpx.AsyncClient, d: date) -> bool | None:
+    """None = 沒有那一年的休市表，無法確認。"""
+    return False if d.weekday() >= 5 else _open(d, await closed_days(c))
+
+
+def last_session(now: datetime, cal: tuple[set[str], set[int]]) -> str:
+    """最近一個應該已經收盤的交易日（不含颱風等臨時停市）。"""
+    d = now.date() if (now.hour, now.minute) >= (14, 30) else now.date() - timedelta(days=1)
+    while _open(d, cal) is False:
+        d -= timedelta(days=1)
+    return d.isoformat()
 
 
 # ── 計算 ──────────────────────────────────────────────────────────────────────
@@ -156,64 +182,110 @@ def technical(bars: list[dict], market: list[dict]) -> dict | None:
     return dict(close=c[-1], rs=rs, trigger=trigger, stop=trigger - risk, t1=trigger + risk, t2=trigger + 2 * risk)
 
 
-def limit_up_open(prev_close: float, o: float) -> bool:
-    return o >= prev_close * 1.095
+def _tick(p: float) -> float:
+    return next((t for top, t in ((10, .01), (50, .05), (100, .1), (500, .5), (1000, 1)) if p < top), 5)
 
 
-def replay(idea: dict, bars: list[dict]) -> dict:
-    """由凍結的價位重播真實日線。收盤站上確認價 → 隔日開盤模擬買進；停損優先於停利（保守）。"""
-    base = next((b["c"] for b in bars if b["d"] == idea["d"]), None)
-    if base and abs(base / idea["close"] - 1) > 0.01:   # 股票分割後 Yahoo 會重編歷史價，凍結價位跟著換算
-        idea = {**idea, **{k: idea[k] * base / idea["close"] for k in ("trigger", "stop", "t1", "t2")}}
-    after = [b for b in bars if b["d"] > idea["d"]]
-    prev = [b for b in bars if b["d"] <= idea["d"]][-1:]
-    entry = None
-    for k, b in enumerate(after[:PENDING_DAYS]):
-        if b["c"] >= idea["trigger"]:
-            entry = k + 1
-            break
+def limits(ref: float) -> tuple[float, float]:
+    """(漲停價, 跌停價)：參考價 ±10%，漲停往下、跌停往上取到升降單位。"""
+    up, down = ref * 1.1, ref * 0.9
+    tu, td = _tick(up), _tick(down)
+    return math.floor(up / tu + 1e-6) * tu, math.ceil(down / td - 1e-6) * td
+
+
+def _ref(p: dict, b: dict) -> float:
+    """前一日收盤換成當日參考價（除權息會反映在還原係數）。"""
+    return p["c"] * p["f"] / b["f"]
+
+
+def limit_up_open(p: dict, b: dict) -> bool:
+    up = limits(_ref(p, b))[0]
+    return b["o"] >= up - _tick(up) / 2
+
+
+def locked_down(p: dict, b: dict) -> bool:
+    """整天鎖跌停，賣不掉。"""
+    down = limits(_ref(p, b))[1]
+    return b["h"] == b["l"] and b["c"] <= down + _tick(down) / 2
+
+
+def replay(idea: dict, bars: list[dict], sessions: list[str] | None = None) -> dict:
+    """由凍結的價位重播真實日線。收盤站上確認價 → 下一個交易日開盤模擬買進。
+
+    - 價格全部換成建立當天的基準（除權息、分割都用還原係數），凍結價位本身不動。
+    - sessions 是大盤的交易日；個股少了任何一天就停在那之前（gap），不拿後面的日子頂替。
+    - 開盤價先成交；盤中兩邊都碰到算停損；整天鎖跌停賣不掉，到期也順延。
+    """
+    base = next((b for b in bars if b["d"] == idea["d"]), None)
+    if base is None:
+        raise ValueError("no bar for the day the idea was made")
+    k0 = idea["close"] / base["c"] / base["f"]
+    raw = [b for b in bars if b["d"] > idea["d"]]
+    gap = False
+    if sessions is not None:
+        need = [s for s in sessions if s > idea["d"]]
+        good = 0
+        while good < min(len(raw), len(need)) and raw[good]["d"] == need[good]:
+            good += 1
+        gap, raw = good < len(need), raw[:good]
+    x = [{**b, **{k: b[k] * b["f"] * k0 for k in "ohlc"}} for b in raw]
+    res: dict = {"scale": 1 / (k0 * bars[-1]["f"]), **({"gap": True} if gap else {})}
+
+    entry = next((k + 1 for k, b in enumerate(x[:PENDING_DAYS]) if b["c"] >= idea["trigger"]), None)
     if entry is None:
-        return {"status": "expired" if len(after) >= PENDING_DAYS else "watch"}
-    if entry >= len(after):
-        return {"status": "armed"}
-    first, before = after[entry], after[entry - 1] if entry else prev[0]
-    if limit_up_open(before["c"], first["o"]):
-        return {"status": "skipped", "why": "漲停買不到"}
-    if first["o"] <= idea["stop"] or first["o"] >= idea["t2"]:
-        return {"status": "skipped", "why": "開盤跳空超出範圍"}
-    e, stop = first["o"], idea["stop"]
-    res = {"entry": e, "entry_d": first["d"]}
-    for k, b in enumerate(after[entry:]):
-        p = before if k == 0 else after[entry + k - 1]
-        locked = b["h"] == b["l"] and b["c"] <= p["c"] * 0.905
+        return {**res, "status": "expired" if len(x) >= PENDING_DAYS else "watch"}
+    if entry >= len(x):
+        return {**res, "status": "armed"}
+    if limit_up_open(raw[entry - 1], raw[entry]):
+        return {**res, "status": "skipped", "why": "漲停買不到"}
+    e, stop = x[entry]["o"], idea["stop"]
+    if e <= stop or e >= idea["t2"]:
+        return {**res, "status": "skipped", "why": "開盤跳空超出範圍"}
+    res |= {"entry": e, "entry_d": x[entry]["d"]}
+    for k, b in enumerate(x[entry:]):
+        locked = locked_down(raw[entry + k - 1], raw[entry + k])
         out = None
-        if b["l"] <= stop and not locked:
-            out = stop if k == 0 else min(stop, b["o"])
+        if b["o"] >= idea["t2"] or (b["o"] <= stop and not locked):
+            out = b["o"]
+        elif b["l"] <= stop and not locked:
+            out = stop
         elif b["h"] >= idea["t2"]:
-            out = idea["t2"] if k == 0 else max(idea["t2"], b["o"])
-        elif k == HOLD_DAYS - 1:
+            out = idea["t2"]
+        elif k >= HOLD_DAYS - 1 and not locked:
             out = b["c"]
         if out is not None:
             return {**res, "status": "closed", "exit": out, "exit_d": b["d"], "ret": out / e - 1 - COST}
         if b["h"] >= idea["t1"]:
             stop = max(stop, e)
-    return {**res, "status": "open", "stop_now": stop, "ret": after[-1]["c"] / e - 1 - COST}
+    return {**res, "status": "open", "stop_now": stop, "ret": x[-1]["c"] / e - 1 - COST}
 
 
 def benchmark(bars: list[dict], d0: str, d1: str) -> float | None:
+    """同期 0050：進場日開盤買、出場日收盤賣，含息、扣成本。"""
     x = {b["d"]: b for b in bars}
     if d0 not in x or d1 not in x:
         return None
-    return (x[d1]["c"] * x[d1]["f"]) / (x[d0]["o"] * x[d0]["f"]) - 1
+    return (x[d1]["c"] * x[d1]["f"]) / (x[d0]["o"] * x[d0]["f"]) - 1 - ETF_COST
 
 
 def paper_stats(ideas: list[dict]) -> dict:
-    done = [i for i in ideas if i["state"]["status"] == "closed"]
-    both = [i for i in done if i["state"].get("bench") is not None]
-    r = [i["state"]["ret"] for i in done]
+    done = [i["state"] for i in ideas if i["state"]["status"] == "closed"]
+    both = [s for s in done if s.get("bench") is not None]
     return dict(closed=len(done), open=sum(i["state"]["status"] == "open" for i in ideas),
-                win=sum(x > 0 for x in r) / len(r) if r else 0, avg=_mean(r) if r else 0,
-                bench=_mean([i["state"]["bench"] for i in both]) if both else None)
+                win=sum(s["ret"] > 0 for s in done) / len(done) if done else 0, avg=_mean([s["ret"] for s in done]) if done else 0,
+                pairs=len(both), pair_avg=_mean([s["ret"] for s in both]) if both else None,
+                bench=_mean([s["bench"] for s in both]) if both else None)
+
+
+def load_paper() -> dict:
+    """模擬帳戶與當天掃描放在同一個檔，一次寫入。檔案壞掉就停，不當成全新的帳戶。"""
+    path = data_file(PAPER_FILE)
+    paper = read_json(path, None)
+    if paper is None:
+        if list(path.parent.glob(path.name + ".corrupt-*")):
+            raise RuntimeError("paper account file is damaged")
+        return {"ideas": [], "scan": {}}
+    return {"scan": {}, **paper}
 
 
 # ── 早上掃描 ──────────────────────────────────────────────────────────────────
@@ -225,59 +297,58 @@ async def run_scan() -> dict:
     """更新觀察名單與模擬帳戶，結果寫入資料夾。大盤資料拿不到就丟例外，不寫入半套結果。"""
     async with _scan_lock, httpx.AsyncClient(timeout=25) as c:
         now = now_tpe()
+        paper = load_paper()
         market = completed(await index_bars(c, "%5ETWII", "Asia/Taipei"), now)
         if len(market) < 200:
             raise RuntimeError("market history too short")
         scan: dict = {"made": now.isoformat(timespec="minutes"), "market": market_risk(market), "missing": []}
-        session = market[-1]["d"]
-        paper = read_json(data_file(PAPER_FILE), {"ideas": []})
+        session, expected = market[-1]["d"], last_session(now, await closed_days(c))
         ideas = paper["ideas"]
-        active = {"watch", "armed", "open"}
 
-        bench = None
+        bench: list[dict] = []
         try:
             bench = await bars_of(c, "0050")
         except Exception as e:
             logger.warning(f"[judgement] 0050: {type(e).__name__}")
+            scan["missing"].append("0050 對照")
+        sessions = sorted({b["d"] for b in market} | {b["d"] for b in bench if b["d"] >= market[0]["d"]})
         for it in ideas:
             st = it["state"]
+            if st["status"] in ACTIVE:
+                try:
+                    b = await bars_of(c, it["code"])
+                    st = replay(it, b, sessions)
+                    it.update(state=st, last=b[-1]["c"], last_d=b[-1]["d"])
+                    if st.get("gap"):
+                        scan["missing"].append(f"{it['code']}（日線缺天，先停在缺的那天之前）")
+                except Exception as e:
+                    logger.warning(f"[judgement] paper {it['code']}: {type(e).__name__}")
+                    scan["missing"].append(it["code"])
             if st["status"] == "closed" and st.get("bench") is None and bench:
                 st["bench"] = benchmark(bench, st["entry_d"], st["exit_d"])
-            if st["status"] not in active:
-                continue
-            try:
-                b = await bars_of(c, it["code"])
-                if not b or b[0]["d"] > it["d"]:
-                    raise RuntimeError("history does not cover the idea")
-                it["state"] = st = replay(it, b)
-                it["last"] = b[-1]["c"]
-                it["last_d"] = b[-1]["d"]
-                if st["status"] == "closed" and bench:
-                    st["bench"] = benchmark(bench, st["entry_d"], st["exit_d"])
-            except Exception as e:
-                logger.warning(f"[judgement] paper {it['code']}: {type(e).__name__}")
-                scan["missing"].append(it["code"])
 
-        try:
-            found, failed = await _candidates(c, market, session)
-            scan["checked"], scan["failed"] = UNIVERSE - failed, failed
-            if failed > UNIVERSE * 0.2:
-                scan["missing"].append("選股掃描（資料不足，今天不新增）")
-                found = []
-        except Exception as e:
-            logger.error(f"[judgement] screen failed: {type(e).__name__}: {e}")
-            scan["missing"].append("選股掃描")
-            found = []
-        have = {i["code"] for i in ideas if i["state"]["status"] in active}
+        found: list[dict] = []
+        if session != expected:      # 用舊收盤選股，等於事後補記
+            scan["missing"].append(f"{md(expected)} 大盤收盤（今天不新增觀察股）")
+        else:
+            try:
+                found, failed = await _candidates(c, market, session)
+                scan["checked"] = UNIVERSE - failed
+                if failed > MAX_FAILED:
+                    scan["missing"].append("選股掃描（資料不足，今天不新增）")
+                    found = []
+            except Exception as e:
+                logger.error(f"[judgement] screen failed: {type(e).__name__}: {e}")
+                scan["missing"].append("選股掃描")
+        have = {i["code"] for i in ideas if i["state"]["status"] in ACTIVE}
         for f in found:
             if len([i for i in ideas if i["state"]["status"] in ("watch", "armed")]) >= MAX_WATCH:
                 break
             if f["code"] not in have:
-                ideas.append({**f, "d": session, "last": f["close"], "last_d": session, "state": {"status": "watch"}})
+                ideas.append({**f, "d": session, "made": scan["made"], "last": f["close"], "last_d": session, "state": {"status": "watch", "scale": 1.0}})
                 have.add(f["code"])
-        write_json(data_file(PAPER_FILE), paper)
-        write_json(data_file(SCAN_FILE), scan)
-        logger.info(f"[judgement] scan {session}: {len(found)} candidates, {len(ideas)} ideas")
+        write_json(data_file(PAPER_FILE), {"scan": scan, "ideas": ideas})
+        logger.info(f"[judgement] scan {session}: {len(found)} candidates, {len(ideas)} ideas, missing {len(scan['missing'])}")
         return scan
 
 
@@ -286,12 +357,16 @@ async def _candidates(c, market, session) -> tuple[list[dict], int]:
         _json(c, f"{OPENAPI}/exchangeReport/STOCK_DAY_ALL"),
         _json(c, f"{OPENAPI}/opendata/t187ap05_L"),
         _json(c, f"{OPENAPI}/announcement/punish"))
+    roc = f"{int(session[:4]) - 1911}{session[5:7]}{session[8:]}"
+    day = [r for r in day if r.get("Date") == roc]
     grow = {r["公司代號"]: (num(r.get("營業收入-去年同月增減(%)")), num(r.get("累計營業收入-前期比較增減(%)"))) for r in rev}
+    if len(grow) < 800 or not punish:
+        raise RuntimeError("revenue or disposition list incomplete")
     bad = {str(r.get("Code", "")) for r in punish}
     rows = [r for r in day if re.fullmatch(r"[1-9]\d{3}", r.get("Code", "")) and num(r.get("ClosingPrice")) > 0]
     rows = sorted(rows, key=lambda r: -num(r["TradeValue"]))[:UNIVERSE]
     if len(rows) < UNIVERSE:
-        raise RuntimeError("daily list incomplete")
+        raise RuntimeError(f"daily list for {session} incomplete")
     gate, failed = asyncio.Semaphore(5), 0
 
     async def one(r):
@@ -339,22 +414,35 @@ def risk_text(r: dict) -> str:
             f"{'站上' if r['above60'] else '跌破'} 60 日線、{'站上' if r['above200'] else '跌破'} 200 日線")
 
 
+def us_completed(bars: list[dict], now: datetime) -> list[dict]:
+    """去掉紐約還沒收盤的當日線。"""
+    ny = now.astimezone(ZoneInfo("America/New_York"))
+    return bars if (ny.hour, ny.minute) >= (16, 30) else [b for b in bars if b["d"] < ny.date().isoformat()]
+
+
 async def overnight_text(c) -> str:
-    got = []
+    got, lost = [], []
     for sym, name in (("%5ESOX", "費半"), ("%5EIXIC", "那斯達克"), ("TSM", "台積電ADR")):
         try:
-            b = await index_bars(c, sym, "America/New_York", "1mo")
+            b = us_completed(await index_bars(c, sym, "America/New_York", "1mo"), now_tpe())
             got.append((name, b[-1]["c"] / b[-2]["c"] - 1, b[-1]["d"]))
         except Exception as e:
             logger.warning(f"[judgement] {name}: {type(e).__name__}")
+            lost.append(name)
     if not got:
         return "🌙 美股：抓不到資料"
-    s = f"🌙 美股（{md(got[0][2])}）\n" + "、".join(f"{n} {pct(x)}" for n, x, _ in got)
-    sox = next((x for n, x, _ in got if n == "費半"), 0)
+    day = max(d for *_, d in got)
+    s = f"🌙 美股（{md(day)} 收盤）\n" + "、".join(f"{n} {pct(x)}" + ("" if d == day else f"（{md(d)}）") for n, x, d in got)
+    if lost:
+        s += "\n抓不到：" + "、".join(lost)
+    if (now_tpe().date() - date.fromisoformat(day)).days > 4:
+        return s + "\n⚠️ 資料偏舊"
+    sox = next((x for n, x, d in got if n == "費半" and d == day), 0)
+    # 出處：docs/DAILY-JUDGEMENT.md「開盤追價的回測」
     if sox >= 0.01:
-        s += "\n→ 可能開高，不追開盤（過去追開盤扣成本是賠的）"
+        s += "\n→ 可能開高。過去 802 次開盤買 0050、收盤賣，扣成本平均 -0.46%"
     elif sox <= -0.01:
-        s += "\n→ 可能開低，不追空（過去開盤放空扣成本也是賠的）"
+        s += "\n→ 可能開低。過去 636 次開盤空 0050、收盤回補，扣成本平均 -0.41%"
     return s
 
 
@@ -366,38 +454,49 @@ async def holdings_text(c, uid: str) -> str:
         rows = (await db.execute(select(Portfolio).where(Portfolio.user_id == uid))).scalars().all()
     if not rows:
         return ""
-    out = ["💼 你的持股"]
+    got = []
     for p in rows[:10]:
         label = f"{p.stock_code} {p.stock_name or ''}".strip()
         try:
             b = adjusted(await bars_of(c, p.stock_code))
             last, line = b[-1]["c"], max(x["h"] for x in b[-20:]) - 3 * atr14(b)
             gain = f"，損益 {pct(last / p.cost_price - 1)}" if p.cost_price and p.cost_price > 0 else ""
-            note = f"⚠️ 已跌破風險線 {price(line)}，先檢查要不要減碼" if last < line else f"風險線 {price(line)}，收盤跌破再檢查"
-            out.append(f"{label} {price(last)}{gain}\n　{note}")
+            note = f"⚠️ 已在風險線 {price(line)} 之下（{pct(last / line - 1)}）" if last < line else f"風險線 {price(line)}（距離 {pct(line / last - 1)}）"
+            got.append((b[-1]["d"], f"{label} {price(last)}{gain}", note))
         except Exception as e:
             logger.warning(f"[judgement] holding: {type(e).__name__}")
-            out.append(f"{label}：抓不到價格")
+            got.append(("", f"{label}：抓不到價格", ""))
+    day = max(d for d, *_ in got)
+    out = ["💼 你的持股" + (f"（{md(day)} 收盤）" if day else "")]
+    for d, head, note in got:
+        out.append(head + (f"\n　{note}" if note else "") + (f"\n　⚠️ 這是 {md(d)} 的價格" if d and d != day else ""))
+    if len(rows) > 10:
+        out.append(f"（另有 {len(rows) - 10} 檔沒列）")
     return "\n".join(out)
 
 
-def watch_text(ideas: list[dict]) -> str:
+def watch_text(ideas: list[dict], scan: dict | None = None) -> str:
     rows = [i for i in ideas if i["state"]["status"] in ("watch", "armed")]
+    cover = f"今天掃描 {scan['checked']}/{UNIVERSE} 檔" if scan and "checked" in scan else ""
     if not rows:
-        return "👀 觀察股：目前沒有"
-    out = ["👀 觀察股（不是買進建議）"]
+        return "👀 模擬觀察股：目前沒有" + (f"（{cover}）" if cover else "")
+    out = ["👀 模擬觀察股（不是買進建議）"]
     for i in rows:
-        hit = " ✅已站上，列入模擬" if i["state"]["status"] == "armed" else ""
-        out.append(f"{i['code']} {i['name']} {price(i['last'])}{hit}\n　確認 {price(i['trigger'])}｜停損 {price(i['stop'])}｜停利 {price(i['t1'])} / {price(i['t2'])}")
-    return "\n".join(out)
+        st = i["state"]
+        hit = " ✅已站上，列入模擬" if st["status"] == "armed" else ""
+        v = {k: price(i[k] * st.get("scale", 1)) for k in ("trigger", "stop", "t1", "t2")}
+        out.append(f"{i['code']} {i['name']} {price(i['last'])}（{md(i['last_d'])}）{hit}\n　確認 {v['trigger']}｜停損 {v['stop']}｜停利 {v['t1']} / {v['t2']}")
+    return "\n".join(out + ([f"名單會留到確認或滿 10 天；{cover}"] if cover else []))
 
 
 def paper_text(ideas: list[dict]) -> str:
     s = paper_stats(ideas)
-    t = f"🧪 模擬帳戶 {s['closed']}/{PAPER_GOAL} 筆，持有中 {s['open']}"
+    t = f"🧪 模擬 {s['closed']}/{PAPER_GOAL} 筆，持有中 {s['open']}"
     if s["closed"]:
-        t += f"\n勝率 {s['win'] * 100:.0f}%，平均每筆 {pct(s['avg'])}" + (f"，同期 0050 {pct(s['bench'])}" if s["bench"] is not None else "")
-    return t + "\n滿 50 筆而且賺錢，才考慮真錢"
+        t += f"\n勝率 {s['win'] * 100:.0f}%，平均每筆 {pct(s['avg'])}（已扣成本）"
+        if s["pairs"]:
+            t += f"\n同樣 {s['pairs']} 筆：策略 {pct(s['pair_avg'])}，0050 {pct(s['bench'])}"
+    return t + "\n要滿 50 筆、平均賺錢，還要通過回測檢驗，才考慮真錢"
 
 
 def parse_feed(xml: str) -> list[dict]:
@@ -425,18 +524,22 @@ async def analysts_text(c) -> str:
         try:
             r = await c.get("https://www.youtube.com/feeds/videos.xml", params={"channel_id": cid}, headers=UA)
             r.raise_for_status()
+            feed = parse_feed(r.text)
+            if not feed:
+                raise RuntimeError("feed has no entries")
             ok += 1
-            new = [v for v in parse_feed(r.text) if v["at"] >= since and "#short" not in v["title"].lower()]
+            new = [v for v in feed if v["at"] >= since and "#short" not in v["title"].lower()]
             if new:
                 vids.append({**max(new, key=lambda v: v["at"]), "name": name})
         except Exception as e:
             logger.warning(f"[judgement] feed {cid}: {type(e).__name__}")
     if not ok:
         return "🎥 分析師影片：抓不到資料"
+    part = "" if ok == len(names) else f"（{len(names)} 個頻道讀到 {ok} 個）"
     if not vids:
-        return "🎥 分析師：沒有新影片"
+        return "🎥 分析師：沒有新影片" + part
     vids.sort(key=lambda v: v["at"], reverse=True)
-    return "🎥 分析師新影片（只列標題，準確度未驗證）\n" + "\n".join(f"・{v['name']}：{v['title'][:42]}\n　youtu.be/{v['id']}" for v in vids[:4])
+    return "🎥 分析師新影片（只列標題，準確度未驗證）" + part + "\n" + "\n".join(f"・{v['name']}：{v['title'][:42]}\n　youtu.be/{v['id']}" for v in vids[:4])
 
 
 async def news_text() -> str:
@@ -464,68 +567,127 @@ async def _part(name: str, coro) -> str:
         return f"⚠️ {name}：抓不到資料"
 
 
+def _units(s: str) -> int:
+    return len(s.encode("utf-16-le")) // 2      # LINE 用 UTF-16 算字數
+
+
+def fit(parts: list[str], foot: str, limit: int = 4900) -> str:
+    """太長就從後面整段拿掉，結尾的聲明一定留著。"""
+    parts, dropped = [p for p in parts if p], False
+    while True:
+        text = "\n\n".join(parts + (["（內容太長，後面幾段沒列出）"] if dropped else []) + [foot])
+        if _units(text) <= limit or len(parts) == 1:
+            return text
+        parts.pop()
+        dropped = True
+
+
 async def build_message(uid: str) -> str:
     now = now_tpe()
-    scan = read_json(data_file(SCAN_FILE), {})
-    ideas = read_json(data_file(PAPER_FILE), {"ideas": []})["ideas"]
+    try:
+        paper, broken = load_paper(), ""
+    except RuntimeError:
+        paper, broken = {"scan": {}, "ideas": []}, "⚠️ 模擬帳戶的檔案壞了，已停止更新，要人工處理"
+    scan, ideas = paper["scan"], paper["ideas"]
     fresh = str(scan.get("made", ""))[:10] == now.date().isoformat()
     risk = scan.get("market")
     async with httpx.AsyncClient(timeout=20, follow_redirects=True) as c:
         night, hold, tube, news = await asyncio.gather(
             _part("美股", overnight_text(c)), _part("持股", holdings_text(c, uid)),
             _part("分析師影片", analysts_text(c)), _part("新聞", news_text()))
-    parts = [f"📅 {now.month}/{now.day} 今日判斷\n{verdict(risk)}"]
-    parts.append(risk_text(risk) if risk else "⚠️ 大盤：今天還沒有資料")
+    warn = broken
     if risk and not fresh:
-        parts.append(f"⚠️ 今天的掃描沒有成功，以下是 {md(risk['d'])} 收盤的資料")
-    parts += [night, hold, watch_text(ideas), paper_text(ideas), tube, news]
-    if scan.get("missing"):
-        parts.append("⚠️ 沒更新到：" + "、".join(scan["missing"]))
-    parts.append("研究資訊，不是投資建議，不保證獲利")
-    return "\n\n".join(p for p in parts if p)[:4900]
+        warn = f"⚠️ 今天的掃描沒有成功，以下是 {md(risk['d'])} 收盤的資料"
+    elif scan.get("missing"):
+        warn = "⚠️ 沒更新到：" + "、".join(scan["missing"][:8])
+    return fit([f"📅 {now.month}/{now.day} 今日判斷\n{verdict(risk)}", warn,
+                risk_text(risk) if risk else "⚠️ 大盤：今天還沒有資料", night, hold,
+                "" if broken else watch_text(ideas, scan), "" if broken else paper_text(ideas), tube, news],
+               "研究資訊，不是投資建議，不保證獲利")
+
+
+def closing_tag(new: dict) -> str:
+    """收盤後的狀態，跟明早模擬帳戶用同一套重播，兩邊不會講不一樣的話。"""
+    s = new["status"]
+    if new.get("gap"):
+        return "日線缺天，先不更新"
+    return {"watch": "還沒站上確認價", "armed": "✅ 站上確認價，下個交易日開盤列入模擬", "expired": "10 天沒站上，移出名單",
+            "skipped": f"模擬沒買到（{new.get('why', '')}）"}.get(s) or (
+            f"模擬持有 {pct(new['ret'])}" if s == "open" else f"模擬出場 {pct(new['ret'])}")
 
 
 async def closing_lines() -> str:
-    """收盤總結裡的觀察股一段：今天收盤有沒有站上確認價。"""
-    ideas = [i for i in read_json(data_file(PAPER_FILE), {"ideas": []})["ideas"] if i["state"]["status"] in ("watch", "armed", "open")]
+    """收盤總結裡的觀察股一段。"""
+    ideas = [i for i in load_paper()["ideas"] if i["state"]["status"] in ACTIVE]
     if not ideas:
         return ""
     out, today = [], now_tpe().date().isoformat()
     async with httpx.AsyncClient(timeout=20) as c:
+        sessions = [b["d"] for b in completed(await index_bars(c, "%5ETWII", "Asia/Taipei"), now_tpe())]
         for i in ideas:
             try:
-                b = (await bars_of(c, i["code"]))[-1]
-                if b["d"] != today:
+                bars = await bars_of(c, i["code"])
+                if bars[-1]["d"] != today:
                     raise RuntimeError("no bar for today")
-                st = i["state"]
-                if st["status"] == "open":
-                    tag = "模擬持有，碰到停損" if b["l"] <= st["stop_now"] else "模擬持有"
-                else:
-                    tag = "✅ 站上確認價，明天開盤列入模擬" if st["status"] == "watch" and b["c"] >= i["trigger"] else "還沒站上確認價" if st["status"] == "watch" else "今天開盤列入模擬"
-                out.append(f"{i['code']} {i['name']} {price(b['c'])}：{tag}")
-            except Exception:
+                out.append(f"{i['code']} {i['name']} {price(bars[-1]['c'])}：{closing_tag(replay(i, bars, sorted({*sessions, today})))}")
+            except Exception as e:
+                logger.warning(f"[judgement] close {i['code']}: {type(e).__name__}")
                 out.append(f"{i['code']} {i['name']}：抓不到今天收盤")
-    return "👀 觀察股（不是買進建議）\n" + "\n".join(out)
+    return "👀 模擬觀察股（不是買進建議）\n" + "\n".join(out)
 
 
 # ── 排程入口 ──────────────────────────────────────────────────────────────────
 
-async def morning_scan_job() -> None:
+async def morning_scan_job(tries: int = 3) -> None:
     async with httpx.AsyncClient(timeout=20) as c:
-        if not await is_trading_day(c, now_tpe().date()):
+        if await is_trading_day(c, now_tpe().date()) is False:
             return
-    for k in range(3):
+    for k in range(tries):
         try:
-            await run_scan()
-            return
+            missing = (await run_scan())["missing"]
+            if not missing:
+                return
+            logger.warning(f"[judgement] scan attempt {k + 1} incomplete: {missing}")
         except Exception as e:
             logger.error(f"[judgement] scan attempt {k + 1} failed: {type(e).__name__}: {e}")
-            if k < 2:
-                await asyncio.sleep(300)
+        if k < tries - 1:
+            await asyncio.sleep(300)
+
+
+def catch_up_steps(now: datetime, scanned: bool) -> tuple[bool, bool]:
+    """(要補掃描, 要補推播)。重啟跨過 07:40 或 08:45 時用；推播只補到 12:00。"""
+    t = (now.hour, now.minute)
+    return (7, 40) <= t < (13, 0) and not scanned, (8, 45) <= t < (12, 0)
+
+
+async def catch_up() -> None:
+    """服務啟動後跑一次。已經送過的人不會重複收到。"""
+    now = now_tpe()
+    try:
+        scanned = str(load_paper()["scan"].get("made", ""))[:10] == now.date().isoformat()
+    except RuntimeError:
+        scanned = True
+    scan, push = catch_up_steps(now, scanned)
+    if now.weekday() < 5 and scan:
+        await morning_scan_job(1 if push else 3)
+    if now.weekday() < 5 and push:
+        await push_all()
+
+
+_push_lock = asyncio.Lock()
+
+
+async def _already_sent(uid: str, day: str) -> bool:
+    from sqlalchemy import select
+    from ..models.database import AsyncSessionLocal
+    from ..models.models import PushLog
+    async with AsyncSessionLocal() as db:
+        q = select(PushLog.id).where(PushLog.user_id == uid, PushLog.message_type == "daily_judgement", PushLog.period_key == day)
+        return (await db.execute(q)).first() is not None
 
 
 async def push_all() -> int:
-    """08:45 推播。休市日與安靜模式不發；同一天對同一人只發一次。回傳成功人數。"""
+    """08:45 推播。休市日與安靜模式不發。LINE 收下之後才記錄，所以失敗可以補送；重複的由 LINE 重試鍵擋掉。"""
     from sqlalchemy import select
     from ..models.database import AsyncSessionLocal
     from ..models.models import Subscriber
@@ -535,19 +697,31 @@ async def push_all() -> int:
     if is_quiet_mode():
         logger.info("[judgement] quiet mode, skipped")
         return 0
-    async with httpx.AsyncClient(timeout=20) as c:
-        if not await is_trading_day(c, now_tpe().date()):
+    async with _push_lock:
+        day = now_tpe().date()
+        async with httpx.AsyncClient(timeout=20) as c:
+            is_open = await is_trading_day(c, day)
+        if is_open is False:
             logger.info("[judgement] market closed today, skipped")
             return 0
-    async with AsyncSessionLocal() as db:
-        subs = (await db.execute(select(Subscriber).where(Subscriber.subscribed_morning == True))).scalars().all()  # noqa: E712
-    qr = {"items": [{"type": "action", "action": {"type": "message", "label": a, "text": b}}
-                    for a, b in (("📅 今日判斷", "/daily"), ("💼 庫存", "/p"), ("📈 大盤", "/market"))]}
-    sent, started = 0, time.monotonic()
-    for s in subs:
-        text = await build_message(s.line_user_id)
-        if not await check_and_record(s.line_user_id, "daily_judgement", "once"):
-            continue
-        sent += bool(await push_line_messages(s.line_user_id, [{"type": "text", "text": text, "quickReply": qr}], context="daily_judgement"))
-    logger.info(f"[judgement] pushed {sent}/{len(subs)} in {time.monotonic() - started:.0f}s")
-    return sent
+        async with AsyncSessionLocal() as db:
+            uids = (await db.execute(select(Subscriber.line_user_id).where(Subscriber.subscribed_morning == True))).scalars().all()  # noqa: E712
+        qr = {"items": [{"type": "action", "action": {"type": "message", "label": a, "text": b}}
+                        for a, b in (("📅 今日判斷", "/daily"), ("💼 庫存", "/p"), ("📈 大盤", "/market"))]}
+        sent, failed, started = 0, 0, time.monotonic()
+        for uid in uids:
+            if await _already_sent(uid, day.isoformat()):
+                continue
+            text = await build_message(uid)
+            if is_open is None:
+                text = "⚠️ 還沒有今年的休市表，無法確認今天有沒有開盤\n\n" + text
+            key = str(uuid.uuid5(uuid.NAMESPACE_URL, f"daily-judgement:{uid}:{day}"))
+            if await push_line_messages(uid, [{"type": "text", "text": text, "quickReply": qr}], context="daily_judgement", retry_key=key):
+                await check_and_record(uid, "daily_judgement", "once", period_key=day.isoformat())
+                sent += 1
+            else:
+                failed += 1
+        logger.info(f"[judgement] pushed {sent}/{len(uids)} in {time.monotonic() - started:.0f}s")
+        if failed:
+            raise RuntimeError(f"{failed} of {len(uids)} daily messages were not accepted by LINE")
+        return sent

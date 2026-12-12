@@ -64,6 +64,16 @@ def clean_codes(codes, text: str) -> list[str]:
     return out
 
 
+def mentioned(codes: list[str], text: str) -> list[str]:
+    """AI 給的代號，影片裡要真的出現代號或公司名才算。"""
+    from .report_screener import _rt_cache
+    names = _rt_cache.get("prices", {})
+    return [c for c in codes if c in text or ((names.get(c) or {}).get("name") or "\0") in text]
+
+
+NEGATED = re.compile(r"(不要|別再?|不建議|不宜|不能|先不|不)(急著)?(買進|看多|布局|逢低買|必買|看空|減碼)")
+
+
 def find_codes(text: str) -> list[str]:
     return clean_codes(STOCK_CODE_RE.findall(text), text)
 
@@ -182,7 +192,7 @@ async def analyze_with_claude(title: str, description: str, transcript: str = ""
 
 def _rule_based_analysis(title: str, description: str) -> dict:
     """規則式分析（Claude API 不可用時的備用）"""
-    text = (title + " " + description).lower()
+    text = NEGATED.sub("", (title + " " + description).lower())
 
     # 抽取股票代碼
     stocks = find_codes(title + " " + description)[:5]
@@ -233,7 +243,7 @@ async def process_analyst_videos(analyst_id: str, channel_id: str,
 
         analysis = await analyze_with_claude(v["title"], v.get("description", ""), transcript)
         text     = " ".join((v["title"], v.get("description", ""), transcript))
-        stocks   = clean_codes(analysis.get("stocks", []), text) or find_codes(v["title"] + " " + v.get("description", ""))
+        stocks   = mentioned(clean_codes(analysis.get("stocks", []), text), text) or find_codes(v["title"] + " " + v.get("description", ""))
 
         results.append(VideoAnalysis(
             video_id   = v["video_id"],
@@ -281,19 +291,19 @@ async def save_analyst_calls(analyses: list[VideoAnalysis]):
 
                 # 避免重複
                 r = await db.execute(
-                    select(AnalystCall)
-                    .where(AnalystCall.date == today)
+                    select(AnalystCall.id)
+                    .where((AnalystCall.date == today) | (AnalystCall.source_title == va.title[:200]))   # 同一支影片只記一次
                     .where(AnalystCall.analyst_id == va.analyst_id)
                     .where(AnalystCall.stock_id == stock_id)
                 )
-                if r.scalar_one_or_none():
+                if r.first():
                     continue
 
                 call = AnalystCall(
                     date        = today,
                     analyst_id  = va.analyst_id,
                     stock_id    = stock_id,
-                    sentiment   = va.sentiment,
+                    sentiment   = va.sentiment if len(va.stocks) == 1 else "neutral",   # 整支影片的多空不能套到每一檔
                     timeframe   = va.timeframe,
                     key_points  = json.dumps(va.key_points, ensure_ascii=False),
                     source_title = va.title[:200],

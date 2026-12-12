@@ -31,7 +31,9 @@ async def get_sentiment_score() -> dict:
     try:
         from .twse_service import fetch_market_overview
         ov = await fetch_market_overview()
-        pct = float(ov.get("change_pct", 0) or 0)
+        if not (ov.get("value") or ov.get("index")) or ov.get("change_pct") is None:
+            raise ValueError("no index value")
+        pct = float(ov["change_pct"])
         delta = max(-20, min(20, pct * 13.3))
         score += delta
         factors["taiex"] = f"大盤 {pct:+.2f}%"
@@ -79,7 +81,7 @@ async def get_sentiment_score() -> dict:
             raw2 = await c.get(url2)
         data2 = _json2.loads(raw2.content)
         tables = data2.get("tables", [])
-        margin_chg_bil = 0.0
+        margin_chg_bil = None
         if tables:
             rows2 = tables[0].get("data", [])
             for r2 in rows2:
@@ -92,6 +94,8 @@ async def get_sentiment_score() -> dict:
                             break
                     except Exception as e:
                         continue
+        if margin_chg_bil is None:
+            raise ValueError("no margin row")
         delta = max(-8, min(4, -margin_chg_bil))
         score += delta
         sign = "+" if margin_chg_bil >= 0 else ""
@@ -119,39 +123,41 @@ async def get_sentiment_score() -> dict:
     except Exception as e:
         logger.debug(f"[sentiment] breadth factor skip: {e}")
 
+    if "taiex" not in factors or len(factors) < 3:
+        raise RuntimeError(f"情緒指數資料不足（4 項只拿到 {len(factors)} 項），不計算")
     score = max(0, min(100, round(score)))
 
     # ── 狀態描述（5 段）──────────────────────────────────────────────────
     if score >= 80:
         label = "極度樂觀"
         icon = "🔥"
-        advice = "注意過熱，適時減碼"
-        state_desc = "急漲過熱 — 市場情緒過熱，追高風險高，建議逢高減碼"
+        advice = ""
+        state_desc = "氣氛很熱"
     elif score >= 65:
         label = "偏多"
         icon = "📈"
-        advice = "可積極操作"
-        state_desc = "穩定上漲 — 多頭格局穩定，可順勢操作強勢個股"
+        advice = ""
+        state_desc = "氣氛偏熱"
     elif score >= 50:
-        label = "偏多"
-        icon = "📈"
-        advice = "可積極操作"
-        state_desc = "偏多震盪 — 多方佔優但力道有限，選股比擇時更重要"
+        label = "中性"
+        icon = "↔️"
+        advice = ""
+        state_desc = "氣氛中間偏熱"
     elif score >= 40:
         label = "中性"
         icon = "↔️"
-        advice = "謹慎觀望"
-        state_desc = "區間整理 — 市場方向不明，震盪格局，輕倉等待突破"
+        advice = ""
+        state_desc = "氣氛中間偏冷"
     elif score >= 25:
         label = "偏空"
         icon = "📉"
-        advice = "減少持倉"
-        state_desc = "轉弱警示 — 多頭動能衰退，注意下行風險，逢彈減碼"
+        advice = ""
+        state_desc = "氣氛偏冷"
     else:
         label = "極度恐慌"
         icon = "🔻"
-        advice = "留意反彈機會"
-        state_desc = "恐慌超賣 — 市場恐慌情緒升溫，留意技術面超賣反彈訊號"
+        advice = ""
+        state_desc = "氣氛很冷"
 
     # ── 具體原因句子（2-3 條）────────────────────────────────────────────
     reasons: list[str] = []
@@ -267,17 +273,5 @@ def format_sentiment(data: dict) -> str:
         lines.append("")
         lines.append(f"🔄 {vs}")
 
-    # 倉位建議
-    lines.append("")
-    if score >= 70:
-        position = "💼 建議倉位：滿倉（90%+）"
-    elif score >= 50:
-        position = "💼 建議倉位：七成倉（70%）"
-    elif score >= 30:
-        position = "💼 建議倉位：五成倉（50%）"
-    else:
-        position = "💼 建議倉位：三成倉或空手（≤30%）"
-    lines.append(position)
-    lines.append(f"💡 建議：{data['advice']}")
-
+    lines += ["", f"用到 {len(data.get('factors', {}))}/4 項資料", "只描述市場氣氛，準確度沒有驗證過，不是倉位建議"]
     return "\n".join(lines)
