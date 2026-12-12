@@ -40,6 +40,8 @@ class AdminOnlyMiddleware:
         self.paused = paused
 
     async def __call__(self, scope, receive, send):
+        if scope["type"] == "websocket" and self.paused():
+            return await send({"type": "websocket.close", "code": 1013})
         if scope["type"] == "http" and self.paused() and scope["path"] != "/health":      # some GET routes store results too
             return await JSONResponse({"detail": "Paused for maintenance (PAUSE_WRITES)"}, status_code=503)(scope, receive, send)
         if scope["type"] not in ("http", "websocket") or is_public(scope.get("method", "WEBSOCKET"), scope["path"]):
@@ -66,7 +68,8 @@ class AdminOnlyMiddleware:
         origin = headers.get("origin")
         if origin and urlsplit(origin).netloc != headers.get("host"):
             return 403, "Cross-site request refused"
-        if not origin and scope.get("method") not in ("GET", "HEAD", None) and "sec-fetch-site" not in headers:
+        changes_or_costs = scope.get("method") not in ("GET", "HEAD", None) or scope["path"].startswith("/api/ai/")
+        if not origin and changes_or_costs and "sec-fetch-site" not in headers:
             return 403, "Cannot tell where this request comes from (programs: use X-Admin-Token)"
         # Image / link requests carry no Origin, but the browser says where they started. Only opening a page from a link is fine.
         if headers.get("sec-fetch-site", "none") not in ("none", "same-origin") and not (

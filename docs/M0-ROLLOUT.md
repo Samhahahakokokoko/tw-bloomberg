@@ -27,7 +27,7 @@
 
 ## 0. 事前準備（不影響線上）
 
-1. 在 Railway 後台記下：目前部署的 commit、服務名稱、服務網址，以及服務是否已經有 Volume。
+1. 在 Railway 後台記下：目前部署的 commit、服務名稱、服務網址，以及服務是否已經有 Volume。**如果已經有 Volume，先停下來**：第 3、4 步的順序不適用（新版會直接啟動、不會暫停），要改成先設 `ADMIN_API_TOKEN` 和 `PAUSE_WRITES=1` 再推送，並重新檢查備份範圍。
 2. 把備份專用的 SSH 公鑰加到 Railway → Account Settings → SSH Keys。記下程式服務的網址 `xxx.up.railway.app`，或按 Ctrl+K → Copy Service Instance ID。不需要 Railway CLI。
 3. GitHub → Actions，逐一停用（Disable workflow）：`auto_maintain`、`self_improve`、`daily_enhance`、`weekly_enhance`、`line_agent`。這些會自動改程式碼推 main，觸發部署。另外 `auto_test` 會檢查 `/api/quote/2330`，上線後會因為 401 顯示失敗，屬預期，也一併停用。
 4. 產生登入密碼，存進密碼管理員，**不要貼到聊天或 repo**：

@@ -117,6 +117,7 @@ def test_a_change_with_a_remembered_password_must_show_its_origin():
     assert delete() == 403
     assert delete(**{"Sec-Fetch-Site": "same-origin"}) == 404
     assert delete(Origin="http://testserver") == 404
+    assert client.get("/api/ai/portfolio-analysis", headers=basic(TOKEN)).status_code == 403       # a read that spends AI credit
     assert client.delete("/api/portfolio/999999", headers={"X-Admin-Token": TOKEN}).status_code == 404
 
 
@@ -131,6 +132,8 @@ def test_pause_stops_every_change_and_starts_no_job(monkeypatch):
         assert started == []
         assert c.get("/health").status_code == 200
         h = {"X-Admin-Token": TOKEN}
+        with pytest.raises(WebSocketDisconnect), c.websocket_connect("/ws/market", headers=h):
+            pass
         assert c.post("/webhook", content=b"{}").status_code == 503
         assert c.delete("/api/portfolio/1", headers=h).status_code == 503
         assert c.get("/api/quant/adaptive_weights", headers=h).status_code == 503      # a GET that stores its result
