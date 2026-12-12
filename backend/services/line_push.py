@@ -88,7 +88,7 @@ async def _post_line_message(
                 _record_push(_n_messages_from_payload(payload))
                 return True
 
-            if response.status_code == 409:      # 這把重試鍵之前已經被接受
+            if response.status_code == 409 and response.headers.get("x-line-accepted-request-id"):   # 這把重試鍵之前已經被接受
                 logger.info(f"[{context}] LINE already accepted this message")
                 return True
 

@@ -116,7 +116,7 @@ async def push_closing_summary_all() -> None:
         logger.info("[closing_summary] 安靜模式中，跳過推播")
         return
     import httpx
-    from .daily_judgement import is_trading_day, now_tpe
+    from .daily_judgement import fit, is_trading_day, now_tpe
     async with httpx.AsyncClient(timeout=20) as c:
         if await is_trading_day(c, now_tpe().date()) is False:
             logger.info("[closing_summary] 今天休市，跳過推播")
@@ -150,7 +150,7 @@ async def push_closing_summary_all() -> None:
                 text = await generate_closing_summary(sub.line_user_id)
                 sent += await push_line_messages(
                     sub.line_user_id,
-                    [{"type": "text", "text": text[:4800], "quickReply": qr}],
+                    [{"type": "text", "text": fit([text], "模擬與統計資料，不是投資建議"), "quickReply": qr}],
                     client=c, context="closing_summary",
                 )
             except Exception as e:

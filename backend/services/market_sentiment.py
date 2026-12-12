@@ -12,6 +12,12 @@ _prev_score: int | None = None
 _prev_date: str = ""
 
 
+def _day(x) -> str:
+    """1151211、115/12/11、20261211 → 20261211；看不懂就空字串。"""
+    s = "".join(ch for ch in str(x or "") if ch.isdigit())
+    return str(int(s[:3]) + 1911) + s[3:] if len(s) == 7 else s if len(s) == 8 else ""
+
+
 async def get_sentiment_score() -> dict:
     """Composite market sentiment 0-100"""
     global _cache, _cache_ts, _prev_score, _prev_date
@@ -24,6 +30,7 @@ async def get_sentiment_score() -> dict:
     today_str = date.today().isoformat()
 
     score = 50  # neutral baseline
+    session = ""   # 大盤資料的日期，其他項目日期不同就不算
     factors = {}
     raw = {}  # 原始數值，供組成 reasons
 
@@ -31,9 +38,10 @@ async def get_sentiment_score() -> dict:
     try:
         from .twse_service import fetch_market_overview
         ov = await fetch_market_overview()
-        if not (ov.get("value") or ov.get("index")) or ov.get("change_pct") is None:
-            raise ValueError("no index value")
+        if not float(ov.get("value") or 0) > 0 or not (ov.get("change") and ov.get("change_pct")):
+            raise ValueError("no index value")      # 漲跌剛好都是 0 幾乎只會是缺資料
         pct = float(ov["change_pct"])
+        session = _day(ov.get("date"))
         delta = max(-20, min(20, pct * 13.3))
         score += delta
         factors["taiex"] = f"大盤 {pct:+.2f}%"
@@ -48,11 +56,13 @@ async def get_sentiment_score() -> dict:
         async with httpx.AsyncClient(timeout=10) as c:
             resp = await c.get(url)
             data = _json.loads(resp.content)
+        if session and _day(data.get("date")) != session:
+            raise ValueError("different day")
         rows = data.get("data", [])
 
         def _n(v):
-            try: return int(str(v).replace(",", "").replace("+", "") or 0)
-            except (ValueError, TypeError): return 0
+            try: return int(str(v).replace(",", "").replace("+", ""))
+            except (ValueError, TypeError): return None
 
         foreign_net = None
         for r in rows:
@@ -80,6 +90,8 @@ async def get_sentiment_score() -> dict:
         async with httpx.AsyncClient(timeout=10) as c:
             raw2 = await c.get(url2)
         data2 = _json2.loads(raw2.content)
+        if session and _day(data2.get("date")) != session:
+            raise ValueError("different day")
         tables = data2.get("tables", [])
         margin_chg_bil = None
         if tables:

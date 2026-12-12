@@ -68,10 +68,7 @@ def mentioned(codes: list[str], text: str) -> list[str]:
     """AI 給的代號，影片裡要真的出現代號或公司名才算。"""
     from .report_screener import _rt_cache
     names = _rt_cache.get("prices", {})
-    return [c for c in codes if c in text or ((names.get(c) or {}).get("name") or "\0") in text]
-
-
-NEGATED = re.compile(r"(不要|別再?|不建議|不宜|不能|先不|不)(急著)?(買進|看多|布局|逢低買|必買|看空|減碼)")
+    return [c for c in codes if c in STOCK_CODE_RE.findall(text) or ((names.get(c) or {}).get("name") or "\0") in text]
 
 
 def find_codes(text: str) -> list[str]:
@@ -84,6 +81,10 @@ SENTIMENT_KEYWORDS = {
     "bearish":        ["看空", "減碼", "謹慎", "風險高", "偏空", "可能回調", "注意"],
     "strong_bearish": ["強力看空", "大跌", "避開", "危險", "崩潰", "警告"],
 }
+
+# 「不要 買進」「不會大漲」：否定詞後面的關鍵字不算
+NEGATED = re.compile(r"(?:不要|不會|不建議|不宜|不能|不用|沒有|別再|先不|不|別|勿)\s*(?:急著|再|去|需要)?\s*(?:"
+                     + "|".join(re.escape(k) for ks in SENTIMENT_KEYWORDS.values() for k in ks) + ")")
 
 TIMEFRAME_KEYWORDS = {
     "short":  ["短線", "今天", "本週", "這週", "超短", "當沖"],
@@ -280,6 +281,7 @@ async def save_analyst_calls(analyses: list[VideoAnalysis]):
     today = datetime.now().strftime("%Y-%m-%d")
     async with AsyncSessionLocal() as db:
         for va in real_analyses:
+            url = f"https://youtu.be/{va.video_id}"
             for stock_id in va.stocks:
                 # 抓取當日收盤價
                 entry_price = 0.0
@@ -292,7 +294,8 @@ async def save_analyst_calls(analyses: list[VideoAnalysis]):
                 # 避免重複
                 r = await db.execute(
                     select(AnalystCall.id)
-                    .where((AnalystCall.date == today) | (AnalystCall.source_title == va.title[:200]))   # 同一支影片只記一次
+                    .where((AnalystCall.date == today) | (AnalystCall.source_url == url)   # 同一支影片只記一次
+                           | ((AnalystCall.source_url == "") & (AnalystCall.source_title == va.title[:200])))
                     .where(AnalystCall.analyst_id == va.analyst_id)
                     .where(AnalystCall.stock_id == stock_id)
                 )
@@ -307,6 +310,7 @@ async def save_analyst_calls(analyses: list[VideoAnalysis]):
                     timeframe   = va.timeframe,
                     key_points  = json.dumps(va.key_points, ensure_ascii=False),
                     source_title = va.title[:200],
+                    source_url  = url,
                     entry_price = entry_price,
                 )
                 db.add(call)

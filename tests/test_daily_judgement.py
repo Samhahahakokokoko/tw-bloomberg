@@ -160,6 +160,8 @@ def test_message_survives_every_source_failing(monkeypatch, tmp_path):
 
 def test_long_message_keeps_the_disclaimer():
     t = dj.fit(["頭", "👀" * 2000, "尾" * 3000], "不保證獲利")
+    one = dj.fit(["👀" * 5000], "聲明")
+    assert dj._units(one) <= 4900 and one.endswith("聲明")
     assert dj._units(t) <= 4900 and t.startswith("頭") and t.endswith("不保證獲利") and "沒列出" in t and "尾" not in t
 
 
@@ -171,7 +173,38 @@ def test_damaged_paper_account_is_not_shown_as_a_new_one(monkeypatch, tmp_path):
             dj.load_paper()
 
 
-def scan_with(monkeypatch, tmp_path, last, now):
+def test_old_rules_are_archived_and_bad_shapes_refused(monkeypatch, tmp_path):
+    monkeypatch.setattr(data_dir, "DATA_DIR", tmp_path)
+    data_dir.write_json(tmp_path / dj.PAPER_FILE, {"ideas": [{**IDEA, "state": {"status": "closed", "ret": 1}}]})
+    assert dj.load_paper()["ideas"] == [] and (tmp_path / "paper_account.rules1.json").exists()
+    data_dir.write_json(tmp_path / dj.PAPER_FILE, [1])
+    with pytest.raises(RuntimeError):
+        dj.load_paper()
+
+
+def test_an_idea_made_after_an_unseen_session_is_void():
+    assert dj.replay({**IDEA, "made": bar(2, 1, 1, 1, 1)["d"]}, [BASE, bar(1, 96, 101, 95, 101), bar(2, 102, 103, 99, 100)])["status"] == "void"
+
+
+def test_split_does_not_unlock_a_limit_down_day():
+    # 實際 112 → 跌停 101 鎖死；一拆二之後 Yahoo 改寫成 56 → 50.5
+    p, b = bar(0, 56, 56, 56, 56), bar(1, 50.5, 50.5, 50.5, 50.5)
+    assert dj.locked_down(p, b, 2)
+
+
+def test_float_noise_does_not_miss_an_exact_level():
+    i = dict(d=BASE["d"], close=10, trigger=11, stop=9, t1=13, t2=15)
+    b = [{**bar(0, 10, 10, 10, 10), "f": .95}, {**bar(1, 10, 11, 10, 11), "f": .95}]
+    assert dj.replay(i, b)["status"] == "armed"
+
+
+def test_sessions_come_from_the_calendar_too():
+    cal = ({"2026-12-25"}, {2026})
+    s = dj.session_list("2026-12-23", "2026-12-28", cal, [dict(d="2026-12-23")], [dict(d="2026-12-28")])
+    assert s == ["2026-12-23", "2026-12-24", "2026-12-28"]      # 12/24 三個來源都缺也不會消失
+
+
+def scan_with(monkeypatch, tmp_path, last, now, exchange=None):
     """大盤最後一根是 last、現在是 now，個股都正常時跑一次掃描。"""
     monkeypatch.setattr(data_dir, "DATA_DIR", tmp_path)
     days = [d for d in (date.fromisoformat(last) - timedelta(days=i) for i in range(400)) if d.weekday() < 5][::-1]
@@ -184,11 +217,14 @@ def scan_with(monkeypatch, tmp_path, last, now):
         return mk
 
     async def cal(c):
-        return set(), {2026}
+        return {d for d, o in data_dir.read_json(tmp_path / dj.CALENDAR_FILE, {}).items() if not o}, {2026}
+
+    async def day(c):
+        return exchange
 
     async def cand(*a):
         return [dict(code="2330", name="x", close=1, trigger=2, stop=.5, t1=3, t2=4, rs=1)], 0
-    for k, v in dict(index_bars=index, bars_of=bars, closed_days=cal, _candidates=cand, now_tpe=lambda: now).items():
+    for k, v in dict(index_bars=index, bars_of=bars, closed_days=cal, _candidates=cand, _exchange_day=day, now_tpe=lambda: now).items():
         monkeypatch.setattr(dj, k, v)
     return asyncio.run(dj.run_scan())
 
@@ -204,7 +240,44 @@ def test_current_market_adds_ideas(monkeypatch, tmp_path):
     assert s["missing"] == [] and (i["d"], i["made"][:10]) == ("2026-12-11", "2026-12-14")
 
 
-def test_incomplete_scan_is_retried(monkeypatch):
+def test_sudden_market_closure_is_not_a_data_gap(monkeypatch, tmp_path):
+    s = scan_with(monkeypatch, tmp_path, "2026-12-11", datetime(2026, 12, 15, 7, 40, tzinfo=dj.TPE), exchange="2026-12-11")
+    assert s["missing"] == [] and len(dj.load_paper()["ideas"]) == 1
+
+
+def test_nothing_is_added_while_the_market_is_open(monkeypatch, tmp_path):
+    s = scan_with(monkeypatch, tmp_path, "2026-12-11", datetime(2026, 12, 14, 11, 0, tzinfo=dj.TPE))
+    assert dj.load_paper()["ideas"] == [] and s["missing"] == []
+
+
+def test_rescan_replaces_the_unstarted_list(monkeypatch, tmp_path):
+    now = datetime(2026, 12, 14, 7, 40, tzinfo=dj.TPE)
+    scan_with(monkeypatch, tmp_path, "2026-12-11", now)
+
+    async def better(*a):
+        return [dict(code="2454", name="y", close=1, trigger=2, stop=.5, t1=3, t2=4, rs=2)], 0
+    monkeypatch.setattr(dj, "_candidates", better)
+    asyncio.run(dj.run_scan())
+    assert [i["code"] for i in dj.load_paper()["ideas"]] == ["2454"]
+
+
+def test_a_finished_scan_is_not_repeated(monkeypatch, tmp_path):
+    monkeypatch.setattr(data_dir, "DATA_DIR", tmp_path)
+    data_dir.write_json(tmp_path / dj.PAPER_FILE, {"rules": dj.RULES, "ideas": [], "scan": {"made": dj.now_tpe().isoformat(), "missing": []}})
+
+    async def yes(*a):
+        return True
+
+    async def never():
+        raise AssertionError("scanned twice")
+    monkeypatch.setattr(dj, "is_trading_day", yes)
+    monkeypatch.setattr(dj, "run_scan", never)
+    asyncio.run(dj.morning_scan_job(1))
+    assert dj.done_today(dj.load_paper()["scan"])
+
+
+def test_incomplete_scan_is_retried(monkeypatch, tmp_path):
+    monkeypatch.setattr(data_dir, "DATA_DIR", tmp_path)
     n = []
 
     async def scan():
@@ -254,13 +327,14 @@ def push_env(monkeypatch, tmp_path, answers):
 
     def reply(req):
         keys.append(req.headers["X-Line-Retry-Key"])
-        return httpx.Response(answers.pop(0), json={})
+        a = answers.pop(0)
+        return httpx.Response(a, json={}, headers={"x-line-accepted-request-id": "r"} if a == 409 else {})
     real = httpx.AsyncClient
 
     async def yes(*a):
         return True
 
-    async def msg(uid):
+    async def msg(uid, notice=""):
         return "x"
 
     async def nap(*a):
@@ -286,6 +360,16 @@ def test_a_failed_send_can_be_repeated_and_a_sent_one_is_not(monkeypatch, tmp_pa
 def test_a_lost_answer_is_not_sent_twice(monkeypatch, tmp_path):
     keys = push_env(monkeypatch, tmp_path, [500, 409])      # 第一次其實有收到，重送時 LINE 回 409
     assert asyncio.run(dj.push_all()) == 1 and len(set(keys)) == 1
+
+
+def test_a_send_that_was_not_recorded_raises_an_alarm(monkeypatch, tmp_path):
+    push_env(monkeypatch, tmp_path, [200])
+
+    async def down(*a):
+        raise RuntimeError("db down")
+    monkeypatch.setattr(dj, "_record_sent", down)
+    with pytest.raises(RuntimeError, match="not recorded"):
+        asyncio.run(dj.push_all())
 
 
 def test_closing_report_uses_the_paper_rules():
@@ -327,7 +411,8 @@ def test_movers_without_real_five_day_data_are_not_ranked():
 
 
 def test_analyst_codes_need_evidence_and_negation_is_not_bullish():
-    assert yt.mentioned(["9999", "2330"], "今天聊 2330") == ["2330"]
+    assert yt.mentioned(["9999", "2330"], "今天聊 2330") == ["2330"] and yt.mentioned(["2330"], "12330") == []
+    assert all(yt._rule_based_analysis(t, "")["sentiment"] == "neutral" for t in ("不要 買進 2330", "不會大漲 2330"))
     assert yt._rule_based_analysis("不要買進 2330", "")["sentiment"] == "neutral"
     assert yt._rule_based_analysis("逢低買 2330", "")["sentiment"] == "bullish"
 
