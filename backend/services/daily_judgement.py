@@ -314,7 +314,10 @@ def load_paper() -> dict:
     if not (isinstance(paper, dict) and isinstance(paper.get("ideas"), list) and all(isinstance(i, dict) and "state" in i for i in paper["ideas"])):
         raise RuntimeError("paper account file is damaged")
     if paper.get("rules") != RULES:                    # 舊規則的紀錄封存，不混在一起算
-        path.replace(path.with_name(f"paper_account.rules{paper.get('rules', 1)}.{now_tpe():%Y%m%d%H%M%S%f}.json"))
+        n = 1
+        while (kept := path.with_name(f"paper_account.rules{paper.get('rules', 1)}.{n}.json")).exists():
+            n += 1
+        path.replace(kept)
         logger.warning("[judgement] rules changed: the old paper account is archived, counting restarts")
         return {"rules": RULES, "ideas": [], "scan": {}}
     return {"scan": {}, **paper}

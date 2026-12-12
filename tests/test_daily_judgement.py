@@ -175,8 +175,11 @@ def test_damaged_paper_account_is_not_shown_as_a_new_one(monkeypatch, tmp_path):
 
 def test_old_rules_are_archived_and_bad_shapes_refused(monkeypatch, tmp_path):
     monkeypatch.setattr(data_dir, "DATA_DIR", tmp_path)
-    data_dir.write_json(tmp_path / dj.PAPER_FILE, {"ideas": [{**IDEA, "state": {"status": "closed", "ret": 1}}]})
-    assert dj.load_paper()["ideas"] == [] and len(list(tmp_path.glob("paper_account.rules1.*.json"))) == 1
+    for ret in (1, 2):
+        data_dir.write_json(tmp_path / dj.PAPER_FILE, {"ideas": [{**IDEA, "state": {"status": "closed", "ret": ret}}]})
+        assert dj.load_paper()["ideas"] == []
+    kept = [data_dir.read_json(tmp_path / f"paper_account.rules1.{n}.json", None)["ideas"][0]["state"]["ret"] for n in (1, 2)]
+    assert kept == [1, 2]
     data_dir.write_json(tmp_path / dj.PAPER_FILE, [1])
     with pytest.raises(RuntimeError):
         dj.load_paper()
