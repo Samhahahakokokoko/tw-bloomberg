@@ -23,7 +23,7 @@ LINE Bot 的指令與行為沒有改。持股等資料庫內容沒有改。
 ## 0. 事前準備（不影響線上）
 
 1. 在 Railway 後台記下：目前部署的 commit、服務名稱、服務網址，以及服務是否已經有 Volume。
-2. 安裝 Railway CLI 並登入：`railway login`，再 `railway link` 選 `focused-radiance`。
+2. 把備份專用的 SSH 公鑰加到 Railway → Account Settings → SSH Keys。記下程式服務的網址 `xxx.up.railway.app`，或按 Ctrl+K → Copy Service Instance ID。不需要 Railway CLI。
 3. GitHub → Actions，逐一停用（Disable workflow）：`auto_maintain`、`self_improve`、`daily_enhance`、`weekly_enhance`、`line_agent`。這些會自動改程式碼推 main，觸發部署。另外 `auto_test` 會檢查 `/api/quote/2330`，上線後會因為 401 顯示失敗，屬預期，也一併停用。
 4. 產生登入密碼，存進密碼管理員，**不要貼到聊天或 repo**：
    `python -c "import secrets; print(secrets.token_urlsafe(32))"`
@@ -33,51 +33,25 @@ LINE Bot 的指令與行為沒有改。持股等資料庫內容沒有改。
 
 LINE Developers Console → Messaging API → 關閉 **Use webhook**。從這裡到第 6 步，Bot 不回應；使用者不會在備份之後又寫入新資料。
 
-## 2. 取出檔案與資料庫
+## 2. 備份並確認能還原（沒通過就停）
 
-以下 `<服務>`、`<資料庫服務>` 換成第 0 步記下的名稱；`<服務網址>` 是 `xxx.up.railway.app`。
-
-**程式服務：** 執行 `railway ssh -s <服務>` 進入容器，在裡面貼上：
+在本機 Git Bash 執行一個指令，`<服務網址>` 是 `xxx.up.railway.app`：
 
 ```sh
-pwd; ls -laR /app/data; ls -la /app/*.json /app/*.db
-cd /app && tar czf /tmp/twb-files.tgz -C /app/data . -C /app $(ls quant_feedback.json quant_signals.db quant_dev.db quant_factor_weights.json alpha_registry_cache.json 2>/dev/null)
-sha256sum /tmp/twb-files.tgz; tar tzf /tmp/twb-files.tgz | grep -vc '/$'
+bash /c/twb-backup/tool/backup.sh <服務網址>
 ```
 
-**資料庫服務：** 執行 `railway ssh -s <資料庫服務>`，在裡面貼上（在資料庫容器裡匯出，版本一定相符，密碼也不會出現在本機）：
+它會自動做完下面的事，任何一步不符就停止，最後出現 `BACKUP VERIFIED` 才算成功：
 
-```sh
-pg_dump -Fc "$DATABASE_URL" -f /tmp/twb.dump && sha256sum /tmp/twb.dump
-```
+1. 從程式容器打包 `/app/data` 和量化檔案，下載後比對 SHA256 與檔案數。
+2. 經由程式服務的 SSH 通道，在**本機**用相同版本的 `pg_dump` 唯讀匯出資料庫。密碼只放在記憶體，不顯示也不存檔。
+3. 在沒有網路的本機容器還原，逐張表比對筆數。
 
-**回到本機下載。** 資料庫服務沒有公開網址，要在 Railway 後台按 Ctrl+K → Copy Service Instance ID：
+**不要進資料庫服務的容器裡執行指令。** 演練時這樣做曾讓測試資料庫進入當機復原。
 
-```powershell
-scp <服務網址>@ssh.railway.com:/tmp/twb-files.tgz C:\twb-backup\
-scp <資料庫服務實例ID>@ssh.railway.com:/tmp/twb.dump C:\twb-backup\
-Get-FileHash C:\twb-backup\* -Algorithm SHA256
-```
+另外兩件事要人看：解開 `twb-files.tgz` 確認 `journals`、`favorites` 有內容（**若是空的先停下來查**，可能上次部署時就已清掉）；在 Railway 的 Postgres → Backups 按一次手動備份。
 
-- `pwd` 不是 `/app` 時，把上面指令裡的 `/app` 全部換成實際路徑。
-- 不要用 PowerShell 的 `>` 存備份，會破壞二進位檔；一律用 `scp`。
-
-## 3. 確認備份真的能用（沒通過就停）
-
-1. 兩個檔案的 SHA256 和容器裡顯示的相同。
-2. 解開 `twb-files.tgz`，檔案數相同，`journals`、`favorites` 打得開。**若資料夾是空的，先停下來查**：可能是上次部署時就已經清掉。
-3. 在本機還原資料庫（`16` 換成線上的主要版本）：
-
-```powershell
-docker run -d --name twb-check --network none -e POSTGRES_PASSWORD=x pgvector/pgvector:pg16
-docker cp C:\twb-backup\twb.dump twb-check:/tmp/
-docker exec twb-check createdb -U postgres check
-docker exec twb-check pg_restore -U postgres --no-owner --no-acl -d check /tmp/twb.dump
-docker exec twb-check psql -U postgres check -c "select (select count(*) from portfolio) portfolio, (select count(*) from watchlist) watchlist, (select count(*) from trade_log) trade_log, (select count(*) from subscribers) subscribers"
-```
-
-4. 同一句查詢在線上資料庫跑一次（只讀），筆數要相同。
-5. 另外在 Railway 的 Postgres → Backups 按一次手動備份。
+## 3. （已併入第 2 步）
 
 ## 4. 部署
 
@@ -89,8 +63,8 @@ docker exec twb-check psql -U postgres check -c "select (select count(*) from po
 ## 5. 放回檔案
 
 1. 本機：`scp C:\twb-backup\twb-files.tgz <服務網址>@ssh.railway.com:/app/data/`
-2. `railway ssh -s <服務>` 進入容器，貼上：`cd /app/data && tar xzf twb-files.tgz && rm twb-files.tgz && find . -type f | wc -l`
-3. 本機：`railway restart -s <服務>`
+2. `ssh <服務網址>@ssh.railway.com` 進入容器，貼上：`cd /app/data && tar xzf twb-files.tgz && rm twb-files.tgz && find . -type f | wc -l`
+3. Railway 後台 → 服務 → 目前的部署 → **Restart**
 
 一定要重啟：推播開關等設定只在啟動時讀取。
 
@@ -103,7 +77,7 @@ docker exec twb-check psql -U postgres check -c "select (select count(*) from po
 | 用瀏覽器開網頁，輸入密碼 | 儀表板與持股頁正常 |
 | `find /app/data -type f` 的檔案數 | 不少於備份 |
 | 打開 LINE **Use webhook**，送 `/help`、`/p`、`/journal list`、`/myfav` | 正常，舊資料都在 |
-| 新增一筆測試日記，再 `railway restart`，重新查詢 | 還在；確認後刪掉 |
+| 新增一筆測試日記，再到 Railway 後台按 **Restart**，重新查詢 | 還在；確認後刪掉 |
 
 最後在服務的 Backups 分頁開啟 volume 的每日備份；Postgres 的每日備份也一起開。
 
