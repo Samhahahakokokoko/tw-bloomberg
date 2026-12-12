@@ -91,7 +91,7 @@ _startup_error: str | None = None
 
 
 def writes_paused() -> bool:
-    """PAUSE_WRITES=1: no scheduled job, no start-up job, no LINE event, no changing API call - for restoring files."""
+    """PAUSE_WRITES=1: no scheduled job, no start-up job, and only /health answers - for restoring files."""
     return os.getenv("PAUSE_WRITES", "").strip().lower() in ("1", "true", "yes")
 
 
@@ -104,12 +104,12 @@ async def lifespan(app: FastAPI):
         logger.info(f"CWD: {os.getcwd()}")
         logger.info(f"User files: {DATA_DIR}")
         logger.info(f"sys.path: {sys.path[:3]}")
-        logger.info("Initialising database...")
-        await asyncio.wait_for(init_db(), timeout=30)
         if writes_paused():
-            logger.warning("PAUSE_WRITES is on: scheduler, start-up jobs, LINE and changing API calls are off")
+            logger.warning("PAUSE_WRITES is on: no scheduler, no start-up job, no database change; only /health answers")
             yield
             return
+        logger.info("Initialising database...")
+        await asyncio.wait_for(init_db(), timeout=30)
         try:
             from .services.analyst_tracker import init_default_analysts
 

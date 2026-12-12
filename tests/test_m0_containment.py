@@ -111,11 +111,21 @@ def test_another_site_cannot_trigger_reads_that_cost_money():
     assert get("/api/portfolio", "same-origin", "cors", "empty") == 200
 
 
+def test_a_change_with_a_remembered_password_must_show_its_origin():
+    def delete(**headers):
+        return client.delete("/api/portfolio/999999", headers={**basic(TOKEN), **headers}).status_code
+    assert delete() == 403
+    assert delete(**{"Sec-Fetch-Site": "same-origin"}) == 404
+    assert delete(Origin="http://testserver") == 404
+    assert client.delete("/api/portfolio/999999", headers={"X-Admin-Token": TOKEN}).status_code == 404
+
+
 def test_pause_stops_every_change_and_starts_no_job(monkeypatch):
     import backend.main as main
     started = []
     monkeypatch.setattr(main, "start_scheduler", lambda: started.append("scheduler"))
     monkeypatch.setattr(main, "_startup_catchup", lambda: started.append("catchup"))
+    monkeypatch.setattr(main, "init_db", lambda: started.append("init_db"))
     monkeypatch.setenv("PAUSE_WRITES", "1")
     with TestClient(app) as c:
         assert started == []
@@ -123,7 +133,7 @@ def test_pause_stops_every_change_and_starts_no_job(monkeypatch):
         h = {"X-Admin-Token": TOKEN}
         assert c.post("/webhook", content=b"{}").status_code == 503
         assert c.delete("/api/portfolio/1", headers=h).status_code == 503
-        assert c.get("/api/portfolio", headers=h).status_code == 200
+        assert c.get("/api/quant/adaptive_weights", headers=h).status_code == 503      # a GET that stores its result
     monkeypatch.setenv("PAUSE_WRITES", "")
     assert client.post("/webhook", content=b"{}").status_code == 400
 
