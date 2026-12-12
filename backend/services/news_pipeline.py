@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 import os
+import secrets
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -106,7 +107,7 @@ async def _step_gen_image(run_id: str, news: list[dict]) -> Optional[Path]:
     try:
         STATIC_DIR.mkdir(parents=True, exist_ok=True)
         ts   = datetime.now().strftime("%Y%m%d_%H%M%S")
-        path = STATIC_DIR / f"news_{ts}.png"
+        path = STATIC_DIR / f"news_{ts}_{secrets.token_hex(8)}.png"
 
         import matplotlib
         matplotlib.use("Agg")

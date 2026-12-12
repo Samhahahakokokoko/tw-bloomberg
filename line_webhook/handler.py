@@ -64,6 +64,8 @@ async def webhook_ping():
 
 @router.post("/webhook")
 async def webhook(request: Request):
+    if not settings.line_channel_secret:      # 空密鑰的簽章任何人都算得出來
+        raise HTTPException(503, "LINE_CHANNEL_SECRET not configured")
     sig  = request.headers.get("X-Line-Signature", "")
     body = await request.body()
     logger.info(f"=== WEBHOOK HIT body={len(body)}bytes sig={'yes' if sig else 'NO'} ===")
@@ -3886,18 +3888,12 @@ def _flex(alt_text: str, container: dict, quick_reply: dict = None) -> FlexMessa
 
 async def _cmd_pipeline(code: str, uid: str) -> list:
     """/pipeline [代碼] — 直接執行量化分析並 reply"""
-    import asyncio, httpx as _httpx
+    import asyncio
     try:
-        base = os.getenv("BASE_URL", f"http://localhost:{os.getenv('PORT', '8080')}")
-        async with _httpx.AsyncClient(timeout=25) as c:
-            r = await c.post(
-                f"{base}/api/quant/run_full_pipeline",
-                json={"stock_code": code, "train_days": 120, "test_days": 20},
-            )
-            data = r.json() if r.status_code == 200 else {}
-        if not data:
-            return [_text(f"❌ {code} 量化分析失敗（API 無回應）",
-                          qr_items(("📊 選股", "/screen")))]
+        # 直接呼叫函式：自己的 /api 需要登入，不要再繞回 HTTP
+        from quant.main import PipelineRequest, run_full_pipeline
+        data = await asyncio.wait_for(
+            run_full_pipeline(PipelineRequest(stock_code=code, train_days=120, test_days=20)), timeout=25)
         regime  = data.get("regime", {})
         alpha   = data.get("alpha_portfolio", {})
         ic_info = data.get("factor_ic", {})
@@ -3929,66 +3925,7 @@ async def _cmd_pipeline(code: str, uid: str) -> list:
         return [_text(_fmt_err("量化分析失敗", e))]
 
 
-async def _pipeline_bg(code: str, uid: str) -> None:
-    import httpx
-    try:
-        base = os.getenv("BASE_URL", f"http://localhost:{os.getenv('PORT', '8080')}")
-        async with httpx.AsyncClient(timeout=60) as c:
-            r = await c.post(
-                f"{base}/api/quant/run_full_pipeline",
-                json={"stock_code": code, "train_days": 120, "test_days": 20},
-            )
-            data = r.json() if r.status_code == 200 else {}
-    except Exception as e:
-        logger.error(f"[pipeline_bg] API call failed: {e}")
-        data = {}
 
-    if not data:
-        msg_text = f"❌ {code} 量化分析失敗（API 無回應）"
-    else:
-        regime   = data.get("regime", {})
-        alpha    = data.get("alpha_portfolio", {})
-        ic_info  = data.get("factor_ic", {})
-        wf       = data.get("walk_forward", {})
-        stab     = wf.get("stability", {}) if isinstance(wf, dict) else {}
-        combined = wf.get("combined", {}) if isinstance(wf, dict) else {}
-        stop     = data.get("risk_stop_loss", {})
-
-        lines = [
-            f"🔬 {code} 量化完整分析報告",
-            "─" * 24,
-            f"📍 盤態：{regime.get('regime','?')} ({regime.get('sub_label','?')})",
-            f"   信心：{regime.get('confidence',0)*100:.0f}%  倉位乘數：×{regime.get('position_scale',1):.2f}",
-            f"   {regime.get('note','')}",
-            "",
-            f"🎯 Multi-Alpha 評分：{alpha.get('composite_score',0):.1f}/100",
-            f"   訊號：{alpha.get('signal','?')}  分歧度：{alpha.get('divergence',0):.3f}",
-            f"   {'⛔ ' + alpha.get('no_trade_reason','') if alpha.get('no_trade') else '✅ 訊號一致'}",
-            "",
-            f"📊 因子 IC：有效 {ic_info.get('valid_factors',0)} 個",
-        ]
-        if ic_info.get("top5"):
-            for t in ic_info["top5"][:3]:
-                lines.append(f"   {t['factor']:15s} ICIR={t['icir']:+.3f} w={t['weight']:.4f}")
-
-        lines += [
-            "",
-            f"⚡ 停損建議：{stop.get('stop_price',0):.1f}（{stop.get('method','?')} {stop.get('stop_pct',0)*100:.1f}%）",
-        ]
-
-        if combined:
-            lines += [
-                "",
-                f"📈 Walk-Forward 回測（{wf.get('n_segments',0)} 段）",
-                f"   合併夏普：{combined.get('sharpe',0):.3f}",
-                f"   合併報酬：{combined.get('return_pct',0):+.2f}%",
-                f"   最大回撤：{combined.get('max_dd_pct',0):.2f}%",
-                f"   穩定指數：{stab.get('sharpe_stability',0):.3f}  結論：{stab.get('verdict','?')}",
-            ]
-
-        msg_text = "\n".join(lines)
-
-    await push_line_messages(uid, [{"type": "text", "text": msg_text[:4800]}], timeout=10, context="handler.strategy_perf")
 
 
 def _flex_screen_menu() -> FlexMessage:
@@ -6139,15 +6076,13 @@ async def _push_text_summary(group: str, uid: str) -> None:
 async def _cmd_recommend(regime: str = "unknown") -> list:
     """/recommend [盤態]  → 推薦高信心選股"""
     try:
-        import httpx
-        base = f"http://localhost:{os.getenv('PORT', '8080')}/api/quant"
-        async with httpx.AsyncClient(timeout=8) as client:
-            resp = await client.get(
-                f"{base}/strategy/recommend",
-                params={"regime": regime, "min_confidence": 60, "limit": 5},
-            )
-            data = resp.json()
+        from quant.signal_db import get_signal_db
+        signals = await get_signal_db().get_latest_signals(strategy="composite", min_confidence=60, limit=5)
+        if not signals:                # /api/quant/strategy/recommend 這時會改用內建的示範股票，不能當成推薦送出
+            raise LookupError("no stored signals")
+        data = {"regime": regime, "signals": signals}
     except Exception as e:
+        logger.warning(f"[recommend] no real signals: {e}")
         # API 無法連線時不使用假資料，改導向已有真實資料的選股指令
         return [_text(
             "📊 推薦選股\n\n"
@@ -7095,14 +7030,9 @@ async def _cmd_pushlog(uid: str) -> list:
 
 async def _cmd_status(uid: str) -> list:
     """/status — 系統狀態摘要"""
-    import httpx, os
     try:
-        base = os.getenv("RAILWAY_BACKEND_URL", "http://localhost:8000")
-        async with httpx.AsyncClient(timeout=10) as c:
-            r = await c.get(f"{base}/api/system/status")
-        if not r.is_success:
-            return [_text(f"❌ 狀態查詢失敗（HTTP {r.status_code}）")]
-        d = r.json()
+        from backend.api.routes import system_status
+        d = await system_status()
 
         icon_map = {"ok": "✅", "warning": "⚠️", "error": "❌", "degraded": "🔴"}
         overall  = d.get("overall", "ok")

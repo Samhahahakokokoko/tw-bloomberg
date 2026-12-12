@@ -34,11 +34,14 @@ def _basic_password(value: str) -> str:
 
 
 class AdminOnlyMiddleware:
-    def __init__(self, app, get_token: Callable[[], str]):
+    def __init__(self, app, get_token: Callable[[], str], paused: Callable[[], bool] = lambda: False):
         self.app = app
         self.get_token = get_token
+        self.paused = paused
 
     async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and self.paused() and scope["method"] not in ("GET", "HEAD", "OPTIONS"):
+            return await JSONResponse({"detail": "Paused for maintenance (PAUSE_WRITES)"}, status_code=503)(scope, receive, send)
         if scope["type"] not in ("http", "websocket") or is_public(scope.get("method", "WEBSOCKET"), scope["path"]):
             return await self.app(scope, receive, send)
         refusal = self._refusal(scope)
@@ -62,6 +65,11 @@ class AdminOnlyMiddleware:
         # The browser attaches Basic credentials by itself, also to requests started by another site: refuse those.
         origin = headers.get("origin")
         if origin and urlsplit(origin).netloc != headers.get("host"):
+            return 403, "Cross-site request refused"
+        # Image / link requests carry no Origin, but the browser says where they started. Only opening a page from a link is fine.
+        if headers.get("sec-fetch-site", "none") not in ("none", "same-origin") and not (
+                scope.get("method") == "GET" and headers.get("sec-fetch-mode") == "navigate"
+                and headers.get("sec-fetch-dest") == "document" and not scope["path"].startswith("/api")):
             return 403, "Cross-site request refused"
         return None
 

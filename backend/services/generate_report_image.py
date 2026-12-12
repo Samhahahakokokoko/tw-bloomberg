@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import os
+import secrets
 from datetime import date, datetime
 from pathlib import Path
 from typing import Optional, TYPE_CHECKING
@@ -175,7 +176,7 @@ def generate_report_image(
         target_date = date.today()
     if output_path is None:
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        output_path = STATIC_DIR / f"report_{ts}.png"
+        output_path = STATIC_DIR / f"report_{ts}_{secrets.token_hex(8)}.png"
 
     n_rows = len(stocks)
     logger.info(f"[generate_report_image] group={group!r} n_rows={n_rows} page={page}/{total_pages}")
@@ -408,7 +409,7 @@ def generate_comparison_image(
         raise RuntimeError("matplotlib 未安裝")
     if output_path is None:
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        output_path = STATIC_DIR / f"compare_{ts}.png"
+        output_path = STATIC_DIR / f"compare_{ts}_{secrets.token_hex(8)}.png"
 
     stocks = stocks[:3]
     n = len(stocks)

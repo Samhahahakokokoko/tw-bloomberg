@@ -90,6 +90,11 @@ except Exception as _e:
 _startup_error: str | None = None
 
 
+def writes_paused() -> bool:
+    """PAUSE_WRITES=1: no scheduled job, no start-up job, no LINE event, no changing API call - for restoring files."""
+    return os.getenv("PAUSE_WRITES", "").strip().lower() in ("1", "true", "yes")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global _startup_error
@@ -101,6 +106,10 @@ async def lifespan(app: FastAPI):
         logger.info(f"sys.path: {sys.path[:3]}")
         logger.info("Initialising database...")
         await asyncio.wait_for(init_db(), timeout=30)
+        if writes_paused():
+            logger.warning("PAUSE_WRITES is on: scheduler, start-up jobs, LINE and changing API calls are off")
+            yield
+            return
         try:
             from .services.analyst_tracker import init_default_analysts
 
@@ -146,7 +155,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-app.add_middleware(AdminOnlyMiddleware, get_token=lambda: settings.admin_api_token)
+app.add_middleware(AdminOnlyMiddleware, get_token=lambda: settings.admin_api_token, paused=writes_paused)
 # Added last = outermost: the pages are served from this same origin, so no other site is allowed by default.
 app.add_middleware(
     CORSMiddleware,

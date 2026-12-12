@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import secrets
 from datetime import datetime
 from pathlib import Path
 from loguru import logger
@@ -137,7 +138,7 @@ def generate_heatmap_image(sector_changes: dict[str, float]) -> Path:
                         fontsize=8, color=txt_clr)
 
         ts   = datetime.now().strftime("%Y%m%d_%H%M%S")
-        path = STATIC_DIR / f"heatmap_{ts}.png"
+        path = STATIC_DIR / f"heatmap_{ts}_{secrets.token_hex(8)}.png"
         plt.tight_layout(pad=0)
         plt.savefig(path, dpi=130, bbox_inches="tight",
                     facecolor=fig.get_facecolor())

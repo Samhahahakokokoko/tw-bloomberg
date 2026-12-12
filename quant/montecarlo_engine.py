@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import os
+import secrets
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -229,7 +230,7 @@ class MonteCarloEngine:
             STATIC_DIR.mkdir(parents=True, exist_ok=True)
             if output_path is None:
                 ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-                output_path = STATIC_DIR / f"mc_{ts}.png"
+                output_path = STATIC_DIR / f"mc_{ts}_{secrets.token_hex(8)}.png"
 
             BG     = "#0A0F1E"
             PANEL  = "#0D1525"

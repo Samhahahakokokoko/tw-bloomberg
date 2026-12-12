@@ -32,6 +32,7 @@ def basic(password, user="owner"):
 @pytest.fixture(autouse=True)
 def token(monkeypatch):
     monkeypatch.setattr(database.settings, "admin_api_token", TOKEN)
+    monkeypatch.setattr(database.settings, "line_channel_secret", "test-channel-secret")
 
 
 # ── Access ────────────────────────────────────────────────────────────────────
@@ -97,6 +98,105 @@ def test_another_site_cannot_use_the_browsers_login():
     assert r.status_code == 403
     same = client.get("/api/portfolio", headers={**basic(TOKEN), "Origin": "http://testserver"})
     assert same.status_code == 200
+
+
+def test_another_site_cannot_trigger_reads_that_cost_money():
+    def get(path, site, mode="no-cors", dest="image"):
+        return client.get(path, headers={**basic(TOKEN), "Sec-Fetch-Site": site, "Sec-Fetch-Mode": mode, "Sec-Fetch-Dest": dest}).status_code
+    for site in ("cross-site", "same-site"):
+        assert get("/api/ai/portfolio-analysis", site) == 403               # <img src=...> on another page
+        assert get("/api/portfolio", site, "navigate", "document") == 403
+        assert get("/", site, "navigate", "iframe") == 403
+        assert get("/", site, "navigate", "document") == 200                # opening the dashboard from a link
+    assert get("/api/portfolio", "same-origin", "cors", "empty") == 200
+
+
+def test_pause_stops_every_change_and_starts_no_job(monkeypatch):
+    import backend.main as main
+    started = []
+    monkeypatch.setattr(main, "start_scheduler", lambda: started.append("scheduler"))
+    monkeypatch.setattr(main, "_startup_catchup", lambda: started.append("catchup"))
+    monkeypatch.setenv("PAUSE_WRITES", "1")
+    with TestClient(app) as c:
+        assert started == []
+        assert c.get("/health").status_code == 200
+        h = {"X-Admin-Token": TOKEN}
+        assert c.post("/webhook", content=b"{}").status_code == 503
+        assert c.delete("/api/portfolio/1", headers=h).status_code == 503
+        assert c.get("/api/portfolio", headers=h).status_code == 200
+    monkeypatch.setenv("PAUSE_WRITES", "")
+    assert client.post("/webhook", content=b"{}").status_code == 400
+
+
+def test_webhook_is_closed_without_a_channel_secret(monkeypatch):
+    import hashlib
+    import hmac
+    from line_webhook import handler
+    monkeypatch.setattr(handler.settings, "line_channel_secret", "")
+    body = b'{"events":[]}'
+    sig = base64.b64encode(hmac.new(b"", body, hashlib.sha256).digest()).decode()
+    assert client.post("/webhook", content=body, headers={"X-Line-Signature": sig}).status_code == 503
+
+
+# ── The app must not call its own API over HTTP: those calls carry no login ─────────────────────────────
+
+def test_no_code_calls_its_own_api():
+    import re
+    health_only = {"backend/services/system_status_service.py"}       # reads RAILWAY_BACKEND_URL, calls the public /health
+    bad = []
+    for folder in ("backend", "line_webhook", "quant", "backtest"):
+        for f in (ROOT / folder).rglob("*.py"):
+            for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+                code = line.split("#", 1)[0]
+                if re.search(r"localhost|127\.0\.0\.1|RAILWAY_BACKEND_URL|RAILWAY_PUBLIC_DOMAIN|\{\s*(base|base_url|BASE_URL)\b[^}]*\}/?api", code) \
+                        and f.relative_to(ROOT).as_posix() not in health_only:
+                    bad.append(f"{f.relative_to(ROOT).as_posix()}:{n}")
+    assert bad == []
+
+
+def _texts(messages):
+    return " ".join(getattr(m, "text", "") or "" for m in messages)
+
+
+def test_line_status_answers_without_http(monkeypatch):
+    from line_webhook import handler
+    asyncio.run(database.init_db())
+    out = _texts(asyncio.run(handler._cmd_status("U1")))
+    assert "系統狀態" in out and "401" not in out
+
+
+def test_line_pipeline_runs_the_function(monkeypatch):
+    import quant.main as q
+    from line_webhook import handler
+    seen = []
+
+    async def fake(req):
+        seen.append((req.stock_code, req.train_days, req.test_days))
+        return {"regime": {"regime": "bull"}, "alpha_portfolio": {"composite_score": 71.5}}
+    monkeypatch.setattr(q, "run_full_pipeline", fake)
+    out = _texts(asyncio.run(handler._cmd_pipeline("2330", "U1")))
+    assert seen == [("2330", 120, 20)] and "71.5" in out
+
+
+def test_line_recommend_uses_stored_signals_and_never_the_demo_stocks(monkeypatch):
+    from line_webhook import handler
+    from quant import signal_db
+
+    class Db:
+        rows = [{"stock_id": "2330", "name": "台積電", "confidence": 80, "action": "買進"}]
+
+        async def get_latest_signals(self, **k):
+            return self.rows
+    monkeypatch.setattr(signal_db, "get_signal_db", lambda: Db())
+    assert "2330" in _texts(asyncio.run(handler._cmd_recommend("bull")))
+    monkeypatch.setattr(Db, "rows", [])
+    assert "暫時無法" in _texts(asyncio.run(handler._cmd_recommend("bull")))
+
+
+def test_public_report_images_cannot_be_guessed():
+    for name in ("backend/services/analyst_heatmap.py", "backend/services/generate_report_image.py", "backend/services/news_pipeline.py",
+                 "backend/services/sector_heatmap.py", "quant/montecarlo_engine.py"):
+        assert '_{ts}.png"' not in (ROOT / name).read_text(encoding="utf-8"), name
 
 
 def test_no_other_origin_is_allowed_by_default():
