@@ -764,6 +764,12 @@ def start_scheduler() -> AsyncIOScheduler:
         id="deep_review_push", replace_existing=True,
     )
 
+    # 每日判斷的資料掃描 — 07:40（08:45 推播前完成，失敗會重試）
+    scheduler.add_job(
+        _run_judgement_scan,
+        CronTrigger(day_of_week="mon-fri", hour=7, minute=40, timezone="Asia/Taipei"),
+        id="judgement_scan", replace_existing=True, misfire_grace_time=1800,
+    )
     # ── 精簡推播：08:45 精簡早報 ──────────────────────────────────────────────
     scheduler.add_job(
         _run_compact_morning,
@@ -852,6 +858,11 @@ def _apply_line_quota_safe_mode(scheduler: AsyncIOScheduler) -> None:
         f"[Scheduler] 精簡模式：已停用 {len(removed)} 個選配推播任務。"
         f"使用 /notify list 查看，/notify on <job> 恢復個別推播。"
     )
+
+
+async def _run_judgement_scan():
+    from ..services.daily_judgement import morning_scan_job
+    await morning_scan_job()
 
 
 async def _push_diary_report():
@@ -2663,13 +2674,13 @@ async def _run_deep_review_push() -> None:
 # ══════════════════════════════════════════════════════════════════════════════
 
 async def _run_compact_morning() -> None:
-    """08:45 精簡早報：自選股重點 + 大盤情緒 + 今日重大事件"""
+    """08:45 今日判斷（取代舊的精簡早報，LINE 用量不變）"""
     try:
-        from ..services.compact_morning_service import push_compact_morning_all
-        await push_compact_morning_all()
-        logger.info("[Scheduler] compact_morning done")
+        from ..services.daily_judgement import push_all
+        await push_all()
     except Exception as e:
-        logger.error(f"[Scheduler] compact_morning failed: {e}")
+        logger.error(f"[Scheduler] daily judgement failed: {e}")
+        await _push_failure_alert("今日判斷 (08:45)", e)
 
 
 async def _run_closing_summary() -> None:

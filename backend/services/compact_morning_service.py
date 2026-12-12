@@ -1,4 +1,4 @@
-"""精簡早報 — 08:45 盤前推播
+"""/today 用的精簡總覽（08:45 推播已改由 daily_judgement 負責）
 整合：自選股重點 + 大盤情緒 + 今日重大事件
 設計原則：LINE 一則可讀完，控制在 300 字以內
 """
@@ -73,11 +73,11 @@ async def generate_compact_morning(uid: str) -> str:
         data  = await get_sentiment_score()
         score = data.get("score") or data.get("total_score") or 0
         if score >= 70:
-            mood = f"🟢 情緒 {score:.0f}/100 偏多，可積極布局"
+            mood = f"🟢 情緒 {score:.0f}/100 偏多"
         elif score >= 40:
-            mood = f"⚪ 情緒 {score:.0f}/100 中性，持盈保泰"
+            mood = f"⚪ 情緒 {score:.0f}/100 中性"
         else:
-            mood = f"🔴 情緒 {score:.0f}/100 偏空，控制倉位"
+            mood = f"🔴 情緒 {score:.0f}/100 偏空"
         parts.append("─" * 16)
         parts.append(mood)
     except Exception as e:
@@ -115,53 +115,3 @@ async def generate_compact_morning(uid: str) -> str:
     parts.append("─" * 16)
     parts.append("/today 完整 • /screen 選股 • /quiet 安靜模式")
     return "\n".join(parts)
-
-
-async def push_compact_morning_all() -> None:
-    """08:45 推播精簡早報給所有訂閱者（安靜模式時跳過）"""
-    from .notify_config import is_quiet_mode
-    if is_quiet_mode():
-        logger.info("[compact_morning] 安靜模式中，跳過推播")
-        return
-
-    from ..models.database import AsyncSessionLocal
-    from ..models.models import Subscriber
-    from sqlalchemy import select
-    import httpx
-    from .line_push import push_line_messages
-
-    try:
-        async with AsyncSessionLocal() as db:
-            r    = await db.execute(
-                select(Subscriber).where(Subscriber.subscribed_morning == True)
-            )
-            subs = r.scalars().all()
-    except Exception as e:
-        logger.error(f"[compact_morning] DB query failed: {e}")
-        return
-
-    if not subs:
-        logger.info("[compact_morning] 無訂閱者，跳過")
-        return
-
-    qr = {"items": [
-        {"type": "action", "action": {"type": "message", "label": "📊 今日總覽", "text": "/today"}},
-        {"type": "action", "action": {"type": "message", "label": "🔍 選股",     "text": "/screen"}},
-        {"type": "action", "action": {"type": "message", "label": "📈 大盤",     "text": "/market"}},
-    ]}
-
-    async with httpx.AsyncClient(timeout=30) as c:
-        for sub in subs:
-            try:
-                text = await generate_compact_morning(sub.line_user_id)
-                await push_line_messages(
-                    sub.line_user_id,
-                    [{"type": "text", "text": text[:4800], "quickReply": qr}],
-                    client=c, context="compact_morning",
-                )
-            except Exception as e:
-                logger.warning(
-                    f"[compact_morning] push failed {sub.line_user_id[:8]}: {e}"
-                )
-
-    logger.info(f"[compact_morning] 完成推播，{len(subs)} 位訂閱者")

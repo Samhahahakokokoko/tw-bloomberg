@@ -1759,7 +1759,7 @@ async def _cmd_market_card(uid) -> list:
     try:
         from quant.sector_rotation_engine import SectorRotationEngine
         engine    = SectorRotationEngine()
-        strengths = engine.scan_mock()   # 用 mock 避免等待
+        strengths = await engine.scan()
         sectors   = [(s.name, s.composite_score) for s in strengths[:3]]
     except Exception as e:
         pass
@@ -4034,16 +4034,12 @@ def _flex_more_menu() -> FlexMessage:
 # ── 投資決策框架指令 ─────────────────────────────────────────────────────────
 
 async def _cmd_daily(uid: str) -> list:
-    """/daily — 今日完整決策報告（reply 直接回覆，不用 push）"""
+    """/daily — 今日判斷（和 08:45 推播同一份內容；reply 直接回覆，不用 push）"""
     import asyncio
     try:
-        from quant.decision_engine import DecisionEngine
-        daily = await asyncio.wait_for(DecisionEngine().run(uid), timeout=25)
-        return [_text(daily.format_line()[:5000], qr_items(
-            ("🔍 動能股", "/movers"),
-            ("📊 選股",   "/r"),
-            ("💼 庫存",   "/p"),
-        ))]
+        from backend.services.daily_judgement import build_message
+        text = await asyncio.wait_for(build_message(uid), timeout=45)
+        return [_text(text, qr_items(("💼 庫存", "/p"), ("📈 大盤", "/market")))]
     except asyncio.TimeoutError:
         return [_text("⏱ 決策報告逾時，請稍後再試", qr_items(("重試", "/daily"), ("💼 庫存", "/p")))]
     except Exception as e:
@@ -4160,11 +4156,7 @@ async def _cmd_sector(uid: str) -> list:
         ))]
     except Exception as e:
         logger.error("[sector] {}", e)
-        from quant.sector_rotation_engine import SectorRotationEngine
-        engine    = SectorRotationEngine()
-        strengths = engine.scan_mock()
-        signal    = engine.detect_rotation(strengths)
-        return [_text(engine.format_report(strengths, signal))]
+        return [_text(_fmt_err("族群資料取得失敗", e))]
 
 
 async def _cmd_sentiment(uid: str) -> list:

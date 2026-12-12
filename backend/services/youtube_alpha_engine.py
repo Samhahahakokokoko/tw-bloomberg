@@ -42,7 +42,30 @@ async def fetch_transcript(video_id: str, max_chars: int = 3000) -> str:
 from ..utils.credit_guard import is_exhausted as _credit_exhausted, mark_exhausted as _mark_credit_exhausted
 
 # 台股代碼正則（4-5碼數字，常見格式）
-STOCK_CODE_RE = re.compile(r'\b([2-9]\d{3}[A-Z]?)\b')
+STOCK_CODE_RE = re.compile(r'(?<![\d.])([1-9]\d{3})(?![\d%]|\s*[點元億萬檔張家])')
+
+# 2010–2035 很像年份。真的有股票用這些代號，所以標題裡要同時出現公司名才算。
+YEAR_LIKE = {"2010": "春源", "2012": "春雨", "2013": "中鋼構", "2014": "中鴻", "2015": "豐興", "2017": "官田鋼",
+             "2020": "美亞", "2022": "聚亨", "2023": "燁輝", "2024": "志聯", "2025": "千興", "2027": "大成鋼",
+             "2028": "威致", "2029": "盛餘", "2030": "彰源", "2031": "新光鋼", "2032": "新鋼", "2033": "佳大",
+             "2034": "允強", "2035": "唐榮"}
+
+
+def clean_codes(codes, text: str) -> list[str]:
+    """去掉年份與格式不對的代號（AI 與規則兩條路都要經過這裡），保留原順序、不重複。"""
+    out = []
+    for c in codes or []:
+        c = str(c).strip()
+        if not re.fullmatch(r"[1-9]\d{3}", c) or c in out:
+            continue
+        if 2010 <= int(c) <= 2035 and YEAR_LIKE.get(c, "\0") not in text:
+            continue
+        out.append(c)
+    return out
+
+
+def find_codes(text: str) -> list[str]:
+    return clean_codes(STOCK_CODE_RE.findall(text), text)
 
 # 情緒關鍵字
 SENTIMENT_KEYWORDS = {
@@ -76,8 +99,8 @@ class VideoAnalysis:
 async def fetch_channel_videos(channel_id: str, max_results: int = 5) -> list[dict]:
     """從 YouTube Data API 抓取最新影片"""
     if not YOUTUBE_API_KEY:
-        logger.warning("[youtube] YOUTUBE_API_KEY not set, using mock data")
-        return _mock_videos(channel_id)
+        logger.warning("[youtube] YOUTUBE_API_KEY not set")
+        return []
 
     try:
         import httpx
@@ -107,20 +130,7 @@ async def fetch_channel_videos(channel_id: str, max_results: int = 5) -> list[di
 
     except Exception as e:
         logger.warning(f"[youtube] fetch failed for {channel_id}: {e}")
-        return _mock_videos(channel_id)
-
-
-def _mock_videos(channel_id: str) -> list[dict]:
-    """無 API 時的 mock 影片資料"""
-    today = datetime.now().strftime("%Y-%m-%d")
-    return [
-        {
-            "video_id":    f"mock_{channel_id}_{today}",
-            "title":       f"【今日分析】散熱族群 3443 3231 突破！AI伺服器題材持續發酵",
-            "description": "今天重點分析散熱族群，3443 創意電子突破平台，外資連買3日，AI伺服器需求持續強勁，建議布局。",
-            "pub_date":    today,
-        }
-    ]
+        return []
 
 
 async def analyze_with_claude(title: str, description: str, transcript: str = "") -> dict:
@@ -175,7 +185,7 @@ def _rule_based_analysis(title: str, description: str) -> dict:
     text = (title + " " + description).lower()
 
     # 抽取股票代碼
-    stocks = list(set(STOCK_CODE_RE.findall(title + " " + description)))[:5]
+    stocks = find_codes(title + " " + description)[:5]
 
     # 情緒判斷
     sentiment = "neutral"
@@ -222,9 +232,8 @@ async def process_analyst_videos(analyst_id: str, channel_id: str,
             transcript = await fetch_transcript(v["video_id"])
 
         analysis = await analyze_with_claude(v["title"], v.get("description", ""), transcript)
-        stocks   = analysis.get("stocks", [])
-        if not stocks:
-            stocks = list(set(STOCK_CODE_RE.findall(v["title"] + " " + v.get("description", ""))))
+        text     = " ".join((v["title"], v.get("description", ""), transcript))
+        stocks   = clean_codes(analysis.get("stocks", []), text) or find_codes(v["title"] + " " + v.get("description", ""))
 
         results.append(VideoAnalysis(
             video_id   = v["video_id"],

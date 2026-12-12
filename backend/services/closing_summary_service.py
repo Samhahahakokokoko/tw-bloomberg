@@ -33,6 +33,14 @@ async def generate_closing_summary(uid: str) -> str:
     except Exception as e:
         logger.debug(f"[closing_summary] watchlist: {e}")
 
+    try:
+        from .daily_judgement import closing_lines
+        lines = await closing_lines()
+        if lines:
+            parts += ["─" * 16, lines]
+    except Exception as e:
+        logger.warning(f"[closing_summary] watch list: {e}")
+
     # ── 2. 法人動向重點（從 TWSE T86 取今日三大法人買賣超前3名）────
     try:
         import httpx as _hx
@@ -106,10 +114,15 @@ async def push_closing_summary_all() -> None:
     if is_quiet_mode():
         logger.info("[closing_summary] 安靜模式中，跳過推播")
         return
+    import httpx
+    from .daily_judgement import is_trading_day, now_tpe
+    async with httpx.AsyncClient(timeout=20) as c:
+        if not await is_trading_day(c, now_tpe().date()):
+            logger.info("[closing_summary] 今天休市，跳過推播")
+            return
     from ..models.database import AsyncSessionLocal
     from ..models.models import Subscriber
     from sqlalchemy import select
-    import httpx
     from .line_push import push_line_messages
 
     try:

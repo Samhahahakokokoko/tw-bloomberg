@@ -277,26 +277,8 @@ class SectorRotationEngine:
         return "\n".join(lines)
 
     def scan_mock(self) -> list[SectorStrength]:
-        """Mock 資料（測試 / screener 失敗時）"""
-        import random
-        rng = random.Random(42)
-        results = []
-        for i, name in enumerate(SECTOR_DEFINITIONS.keys()):
-            base_score = rng.uniform(25, 85)
-            results.append(SectorStrength(
-                name=name,
-                avg_return_5d=rng.uniform(-0.03, 0.08),
-                foreign_flow=rng.uniform(30, 90),
-                volume_change=rng.uniform(-0.3, 1.5),
-                chip_concentration=rng.uniform(0.1, 0.8),
-                composite_score=round(base_score, 2),
-                stock_count=rng.randint(5, 30),
-            ))
-        results.sort(key=lambda s: -s.composite_score)
-        for i, s in enumerate(results, 1):
-            s.rank = i
-            s.trend = ["↑", "→", "↓"][i % 3]
-        return results
+        """示範資料已移除：抓不到真實資料就回傳空清單。"""
+        return []
 
     async def save_snapshot(self, strengths: list[SectorStrength]) -> None:
         """儲存族群強度快照到 DB"""

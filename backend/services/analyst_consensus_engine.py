@@ -62,6 +62,8 @@ async def calculate_daily_consensus(days: int = 7) -> list[ConsensusResult]:
     from ..models.database import AsyncSessionLocal
     from ..models.models import AnalystCall, Analyst
 
+    from .youtube_alpha_engine import clean_codes
+
     cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
     results: list[ConsensusResult] = []
 
@@ -82,7 +84,8 @@ async def calculate_daily_consensus(days: int = 7) -> list[ConsensusResult]:
             .where(AnalystCall.date >= cutoff)
             .where(AnalystCall.analyst_id.in_(list(cred_map.keys())))
         )
-        calls = r2.scalars().all()
+        # 舊紀錄裡有把年份 2026 當成股票代號的，讀取時略過（資料保留不刪）
+        calls = [c for c in r2.scalars().all() if clean_codes([c.stock_id], c.source_title or "")]
 
     # 取得股票族群資訊（for specialty bonus）
     stock_sector_map: dict[str, str] = {}

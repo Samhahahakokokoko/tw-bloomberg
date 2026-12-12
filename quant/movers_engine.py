@@ -138,39 +138,8 @@ class MoversEngine:
         return mock
 
     def scan_mock(self, n: int = 20) -> list[MoverResult]:
-        """Mock 結構資料（測試 / API 失敗時）。
-        close 欄位來自 _MOCK_UNIVERSE（可能為 0），
-        呼叫方應在取得 rt_cache 後用 _enrich_mock_close() 填入今日真實收盤。
-        """
-        universe = _MOCK_UNIVERSE[:n]
-        results = []
-        import time as _time
-        rng = np.random.default_rng(int(_time.time() // 3600))
-        for s in universe:
-            close  = s["close"]   # 可能為 0，待 rt_cache 覆蓋
-            ret5   = rng.uniform(0.03, 0.14)
-            vol_r  = rng.uniform(1.3, 2.8)
-            f_buy  = rng.uniform(200, 8000)
-            ma20   = close * rng.uniform(0.91, 0.99) if close > 0 else 0.0
-            ma60   = ma20  * rng.uniform(0.92, 0.99) if ma20  > 0 else 0.0
-            dist   = (close - ma20) / ma20 if ma20 > 0 else 0.0
-            score  = self._calc_score(ret5, vol_r, f_buy, dist)
-            stage  = ("early_breakout" if ret5 < 0.07 and dist < 0.05
-                      else "trend_continuation")
-            trust_mock = round(rng.uniform(0, 500), 0)
-            results.append(MoverResult(
-                stock_id=s["stock_id"], name=s["name"], sector=s["sector"],
-                close=close, ret_5d=ret5, ret_1m=ret5*3.2, ret_3m=ret5*7,
-                volume_ratio=round(vol_r, 2), avg_volume_k=rng.uniform(500, 8000),
-                foreign_buy_5d=round(f_buy, 0), trust_buy_5d=trust_mock,
-                ma20=round(ma20, 2), ma60=round(ma60, 2),
-                distance_from_ma20=round(dist, 4), score=round(score, 1),
-                stage=stage, include_reasons=["5D>3%", "量比>1.3x", "外資買超"],
-                foreign_buy_days=int(f_buy // 300),
-                trust_net=trust_mock,
-            ))
-        results.sort(key=lambda r: r.score, reverse=True)
-        return results
+        """示範資料已移除：抓不到真實資料就回傳空清單，不再用亂數補。"""
+        return []
 
     def to_dataframe(self, results: list[MoverResult]) -> pd.DataFrame:
         """輸出 pipeline 用 DataFrame"""
