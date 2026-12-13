@@ -102,7 +102,7 @@ def no_figures(line: str) -> bool:
     if any(unicodedata.category(ch) == "Sc" or ch in "%％‰" for ch in line):      # 有貨幣或百分比符號就是數字
         return False
     s = _WORDS.sub("", _PERIOD.sub("", line))
-    return not (any(unicodedata.numeric(ch, None) is not None or ch in "兩○" for ch in s) or re.search(r"百分|倍|半|[數幾]成|腰斬|基點", s))
+    return not (any(unicodedata.numeric(ch, None) is not None or ch in "兩○" for ch in s) or re.search(r"百分|倍|半|折|番|斬|碼(?<!籌碼)|基點|[數幾]成", s))
 
 
 # ── 呼叫 AI ───────────────────────────────────────────────────────────────────
@@ -110,9 +110,10 @@ def no_figures(line: str) -> bool:
 class Budget:
     def __init__(self, calls: int = MAX_CALLS):
         self.left = calls
+        self.keep = 0      # 留給後面步驟的次數；讀影片和新聞不能用掉
 
     def take(self) -> None:
-        if self.left <= 0:
+        if self.left <= self.keep:
             raise CouncilError("daily call limit reached")
         self.left -= 1
 
@@ -298,7 +299,8 @@ async def _announcements(c: httpx.AsyncClient, since: datetime, rows: list[tuple
                     title = " ".join(str(x.get("主旨 ") or x.get("主旨") or "").split())
                     text = " ".join(str(x.get("說明", "")).split())
                     if 0 < len(text) <= MAX_TEXT:
-                        rows.append((str(x.get(code)), f"重大訊息 {x[code]} {x[name]}：{title[:80]}", text))
+                        sid, who = x.get(code) or x.get("公司代號") or "", x.get(name) or x.get("公司名稱") or ""
+                        rows.append((str(sid), f"重大訊息 {sid} {who}：{title[:80]}", text))
         except Exception as e:
             logger.warning(f"[council] announcements: {type(e).__name__}")
 
@@ -434,6 +436,7 @@ async def run_daily(deadline: datetime | None = None) -> None:
 
 async def _run(dj, day: str, stop_reading: datetime) -> None:
     budget = Budget()
+    budget.keep = 8      # 新聞 1 次＋討論 5 次，再留 2 次重試
     async with httpx.AsyncClient(timeout=30, follow_redirects=True) as c:
         if await dj.is_trading_day(c, _now().date()) is False:
             return
@@ -468,6 +471,7 @@ async def _run(dj, day: str, stop_reading: datetime) -> None:
             d["videos"][v["id"]] = rec
             await asyncio.to_thread(_save, d, day)
         news, n_news = "", 0
+        budget.keep = 6
 
         async def get_news():
             return await read_news(c, budget, await _news_rows())
@@ -481,6 +485,7 @@ async def _run(dj, day: str, stop_reading: datetime) -> None:
         if not risk or not dj.done_today(paper["scan"]):
             raise CouncilError("no market data today")
         brief = make_brief(day, dj.risk_text(risk), await dj.overnight_text(c), dj.watch_text(paper["ideas"], paper["scan"]), read, news)
+        budget.keep = 0
         result = await debate(c, budget, brief)
     d["days"][day] = {"check": CHECK, "result": result, "videos": len(read), "of": len(vids), "news": n_news}
     await asyncio.to_thread(_save, d, day)

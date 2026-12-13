@@ -13,6 +13,8 @@ async def generate_diary(uid: str = "") -> str:
     # 1. 大盤數據
     market_idx = "N/A"
     market_chg_pct = None
+    fresh = False      # 今天的收盤到了沒
+    from backend.services.report_screener import _iso_day, is_today
     sentiment_score = None      # 查不到就不給倉位建議
     sentiment_label = ""
     try:
@@ -20,8 +22,10 @@ async def generate_diary(uid: str = "") -> str:
         ov = await fetch_market_overview()
         market_idx = f"{float(ov['value']):,.1f}"
         market_chg_pct = float(ov["change_pct"])
+        day = _iso_day(ov.get("date"))
+        fresh = is_today(day)
         sign = "+" if market_chg_pct >= 0 else ""
-        lines.append(f"📈 大盤：{market_idx}  {sign}{market_chg_pct:.2f}%")
+        lines.append(f"📈 大盤（{day or '日期不明'} 收盤）：{market_idx}  {sign}{market_chg_pct:.2f}%")
     except Exception as e:
         logger.debug(f"[diary] market overview error: {e}")
         lines.append("📈 大盤：資料取得失敗")
@@ -102,8 +106,8 @@ async def generate_diary(uid: str = "") -> str:
 
     # 5. 明日操作建議
     lines.append("📌 明日重點：")
-    if sentiment_score is None:
-        lines.append("  今天查不到市場情緒，不給倉位方向")
+    if sentiment_score is None or not fresh:
+        lines.append("  還沒有今天的收盤和市場情緒，不給倉位方向")
     elif sentiment_score >= 70:
         lines.append("  情緒偏多，可維持七~九成倉")
         lines.append("  注意強勢股是否有追高風險")
@@ -123,7 +127,7 @@ async def generate_diary(uid: str = "") -> str:
     try:
         import anthropic as _anthropic
         api_key = os.getenv("ANTHROPIC_API_KEY", "")
-        if api_key and market_chg_pct is not None and sentiment_score is not None:
+        if api_key and fresh and sentiment_score is not None:
             client = _anthropic.AsyncAnthropic(api_key=api_key)
             prompt = (
                 f"今日台股大盤漲跌{market_chg_pct:+.2f}%，"

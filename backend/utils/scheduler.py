@@ -2252,8 +2252,13 @@ async def _push_daily_trade_plan():
                 mkt_dir, pos_pct = "📉 大盤偏空（0050跌破5日均）", "三成"
             else:
                 mkt_dir, pos_pct = "➡️ 大盤震盪（0050貼近5日均）", "五成"
+            if now_v != now_v or ma5_v != ma5_v:      # NaN
+                raise ValueError("no 0050 data")
         except Exception as e:
-            mkt_dir, pos_pct = "⚠️ 大盤方向無法判斷", "五成"
+            mkt_dir, pos_pct = "⚠️ 大盤方向無法判斷", ""
+        if not pos_pct or not (top3_watch or top3_smart):
+            logger.warning("[TradePlan] no data, nothing sent")      # 沒有資料就不發計畫
+            return
 
         # OPEX 提醒
         from ..services.opex_service import check_opex_alert

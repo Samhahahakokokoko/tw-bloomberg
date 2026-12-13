@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { getQuote, getKline, getInstitutional, getChipHistory } from "../utils/api";
 import Card from "../components/Card";
 import PriceTag from "../components/PriceTag";
@@ -17,9 +17,11 @@ export default function Quote() {
   const [error, setError]     = useState("");
   const [showInst, setShowInst] = useState(true);
 
+  const seq = useRef(0);      // 只採用最後一次查詢的結果
   const search = async () => {
     const code = input.trim();
     if (!code) return;
+    const mine = ++seq.current;
     setLoading(true);
     setError("");
     try {
@@ -29,6 +31,7 @@ export default function Quote() {
         getInstitutional(code),
         getChipHistory(code, 40),
       ]);
+      if (mine !== seq.current) return;
       // 查不到的一律清空，不留上一檔的資料
       const got = (r, empty) => (r.status === "fulfilled" && r.value ? r.value : empty);
       setQuote(got(q, null));
@@ -38,7 +41,7 @@ export default function Quote() {
       const lost = [[q, "報價"], [k, "歷史股價"], [i, "三大法人"]].filter(([r]) => r.status !== "fulfilled").map(([, n]) => n);
       if (lost.length) setError(`${code} 目前查不到：${lost.join("、")}`);
     } finally {
-      setLoading(false);
+      if (mine === seq.current) setLoading(false);
     }
   };
 

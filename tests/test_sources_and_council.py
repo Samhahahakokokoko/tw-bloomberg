@@ -222,9 +222,9 @@ def test_impossible_timestamps_are_rejected():
 
 
 def test_conclusions_may_not_carry_figures():
-    for ok in ("萬一跌破就停手", "千萬不要追高", "大陸與零售數據一致轉弱，參考第四季財報", "三大法人若一起賣，先退一步", "先等指數站回 20 日線", "觀察 3 天", "外資態度一致", "半導體先看下半年訂單"):
+    for ok in ("萬一跌破就停手", "千萬不要追高", "大陸與零售數據一致轉弱，參考第四季財報", "三大法人若一起賣，先退一步", "先等指數站回 20 日線", "觀察 3 天", "外資態度一致", "半導體先看下半年訂單", "籌碼還沒穩定"):
         assert ac.no_figures(ok), ok
-    for bad in ("外資賣超 80 億", "外資賣超八十億", "跌破 39,424", "跌五成", "上漲 3%", "看１２３", "預估上漲三個百分點", "300月營收", "上看壹萬點", "看三百", "翻倍", "上看萬八", "挑戰千二", "守住萬一", "目標十七", "看二零二五", "上看一一", "上看①", "目標Ⅷ", "十分之一機會", "看參萬", "萬一點", "目標 500日高", "萬一 點", "每股 30日圓", "每股 30 日 圓", "每股 30 日 圆", "每股 30 日 円", "目標價 30 日¥", "預估漲幅半成", "漲幾成", "股價腰斬", "預估漲幅半個基點", "三個基點", "預估獲利倍增"):
+    for bad in ("外資賣超 80 億", "外資賣超八十億", "跌破 39,424", "跌五成", "上漲 3%", "看１２３", "預估上漲三個百分點", "300月營收", "上看壹萬點", "看三百", "翻倍", "上看萬八", "挑戰千二", "守住萬一", "目標十七", "看二零二五", "上看一一", "上看①", "目標Ⅷ", "十分之一機會", "看參萬", "萬一點", "目標 500日高", "萬一 點", "每股 30日圓", "每股 30 日 圓", "每股 30 日 圆", "每股 30 日 円", "目標價 30 日¥", "預估漲幅半成", "漲幾成", "股價腰斬", "預估漲幅半個基點", "三個基點", "預估獲利倍增", "預估獲利將翻番", "獲利恐打對折", "降息兩碼"):
         assert not ac.no_figures(bad), bad
 
 
@@ -1177,3 +1177,26 @@ def test_scores_without_sources_refuse_or_skip_the_missing_part(monkeypatch):
     monkeypatch.setattr(hs, "_tech_score", ok)
     r = a.run(hs.check_stock_health("1"))
     assert r["overall_score"] == 80 and r["scores"]["chip"] is None
+
+
+def test_reading_cannot_use_up_the_debate_calls():
+    b = ac.Budget(10)
+    b.keep = 8
+    b.take(); b.take()
+    with pytest.raises(ac.CouncilError):
+        b.take()
+    b.keep = 0
+    for _ in range(8):
+        b.take()
+
+
+def test_diary_gives_no_position_from_an_older_session(monkeypatch):
+    from backend.services import diary_service as ds, market_sentiment as ms, report_screener as rs, twse_service as tw
+
+    async def ov(): return {"value": 30000, "change": 1, "change_pct": 1.0, "date": "1151201"}
+    async def mood(): return {"score": 80, "label": "偏多"}
+    async def none(): return {}
+    for m, k, v in ((tw, "fetch_market_overview", ov), (ms, "get_sentiment_score", mood), (rs, "_fetch_rt_cache", none)):
+        monkeypatch.setattr(m, k, v)
+    t = go(ds.generate_diary())
+    assert "2026-12-01 收盤" in t and "成倉" not in t
