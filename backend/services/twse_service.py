@@ -1,4 +1,5 @@
 """TWSE OpenAPI 串接服務 — 即時報價、K線、三大法人"""
+import asyncio
 import httpx
 from datetime import datetime, timedelta
 import time
@@ -57,11 +58,14 @@ async def fetch_twse_quote(stock_code: str) -> dict:
 
 async def fetch_realtime_quote(stock_code: str) -> dict:
     """最近一次官方收盤。即時報價站不允許自動抓取，所以沒有盤中價。"""
-    result = await _fetch_twse_daily_quote(stock_code)
-    if result:
-        return result
+    for source in (_fetch_twse_daily_quote, _fetch_tpex_daily_quote):
+        result = await source(stock_code)
+        if (result.get("price") or 0) > 0:      # 當天沒成交時收盤價是 "--"，不能當成 0 元
+            return result
+    return {}
 
-    return await _fetch_tpex_daily_quote(stock_code)
+
+_TRIGGER_SLOTS = asyncio.Semaphore(8)
 
 
 # ── 重試包裝的 raw HTTP helpers ────────────────────────────────────────────────
@@ -133,6 +137,28 @@ async def _fetch_twse_daily_quote(stock_code: str) -> dict:
                 return _normalize_twse_quote(item)
     except Exception as e:
         logger.error(f"TWSE quote error for {stock_code}: {type(e).__name__}: {e}")
+    return {}
+
+
+async def fetch_trigger_quote(stock_code: str) -> dict:
+    """警報用：只回傳「今天」真的有成交的價格（Yahoo，約延遲 20 分鐘）。沒有就回空的，不拿昨天的收盤價觸發。"""
+    from zoneinfo import ZoneInfo
+    tpe = ZoneInfo("Asia/Taipei")
+    async with _TRIGGER_SLOTS, httpx.AsyncClient(timeout=10, headers={"User-Agent": "Mozilla/5.0"}) as client:
+        for suffix in ("TW", "TWO"):
+            try:
+                r = await client.get(f"https://query1.finance.yahoo.com/v8/finance/chart/{stock_code}.{suffix}", params={"interval": "1d", "range": "1d"})
+                m = r.json()["chart"]["result"][0]["meta"]
+                price, prev = float(m["regularMarketPrice"]), float(m.get("chartPreviousClose") or 0)
+                at = datetime.fromtimestamp(int(m["regularMarketTime"]), tpe)
+            except Exception as e:
+                logger.debug(f"[trigger] {stock_code}.{suffix}: {type(e).__name__}")
+                continue
+            if price <= 0 or at.date() != datetime.now(tpe).date():
+                return {}
+            return {"code": stock_code, "price": price, "close": price, "change": round(price - prev, 2) if prev else 0,
+                    "change_pct": round((price / prev - 1) * 100, 2) if prev else 0, "volume": int(m.get("regularMarketVolume") or 0) // 1000,
+                    "source": "yahoo_delayed", "source_label": f"延遲報價 {at:%H:%M}", "is_realtime": False, "is_stale": False, "as_of": at.isoformat()}
     return {}
 
 

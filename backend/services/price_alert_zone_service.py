@@ -60,7 +60,7 @@ def _mark_alerted(uid: str, code: str, kind: str) -> None:
 async def scan_and_alert() -> int:
     """掃描所有用戶的警戒區間，推播符合條件的預警，回傳推播數"""
     import asyncio
-    from backend.services.twse_service import fetch_realtime_quote
+    from backend.services.twse_service import fetch_trigger_quote
     from backend.services.line_push import push_to_user
 
     zones: dict = _load_json(_ZONE_FILE, {})
@@ -74,7 +74,7 @@ async def scan_and_alert() -> int:
                 continue
 
             try:
-                quote = await fetch_realtime_quote(code)
+                quote = await fetch_trigger_quote(code)
             except Exception as e:
                 continue
             price = float(quote.get("close") or quote.get("price") or 0)
@@ -89,7 +89,7 @@ async def scan_and_alert() -> int:
                     msg = (
                         f"⚠️ 股價預警 — 接近支撐\n"
                         f"{code} {name}\n"
-                        f"現價：{price:,.1f}\n"
+                        f"現價：{price:,.1f}（約延遲 20 分鐘）\n"
                         f"支撐位：{support:,.1f}（距離 {pct:+.1f}%）\n\n"
                         f"💡 留意是否跌破支撐，可考慮設停損\n"
                         f"輸入 /cost {code} 查看主力成本分析"
@@ -108,7 +108,7 @@ async def scan_and_alert() -> int:
                     msg = (
                         f"🚨 股價預警 — 接近壓力\n"
                         f"{code} {name}\n"
-                        f"現價：{price:,.1f}\n"
+                        f"現價：{price:,.1f}（約延遲 20 分鐘）\n"
                         f"壓力位：{resistance:,.1f}（距離 {pct:.1f}%）\n\n"
                         f"💡 留意能否突破壓力，突破後可加碼\n"
                         f"輸入 /rating {code} 查看最新評級"

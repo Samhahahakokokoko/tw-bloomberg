@@ -137,7 +137,7 @@ async def scan_and_alert() -> int:
     import asyncio as _asyncio
     from ..models.database import AsyncSessionLocal
     from ..models.models import StopAlert, Portfolio
-    from .twse_service import fetch_realtime_quote
+    from .twse_service import fetch_trigger_quote
     from .line_push import push_line_messages
 
     today = date.today().isoformat()
@@ -158,7 +158,7 @@ async def scan_and_alert() -> int:
 
         async def _safe_quote(code: str):
             try:
-                return code, await fetch_realtime_quote(code)
+                return code, await fetch_trigger_quote(code)
             except Exception as e:
                 return code, {}
 
@@ -172,7 +172,7 @@ async def scan_and_alert() -> int:
                 if price <= 0:
                     continue
 
-                name = alert.stock_name or q.get("name", alert.stock_code)
+                name = f'{alert.stock_name or q.get("name", alert.stock_code)}（{q.get("source_label", "")}）'
 
                 # 查 portfolio 計算損益
                 async with AsyncSessionLocal() as db:

@@ -666,6 +666,11 @@ def fit(parts: list[str], foot: str, limit: int = 4900) -> str:
         dropped = True
 
 
+async def talk_text() -> str:
+    from .ai_council import council_text
+    return council_text()
+
+
 async def build_message(uid: str, notice: str = "") -> str:
     now = now_tpe()
     try:
@@ -676,17 +681,17 @@ async def build_message(uid: str, notice: str = "") -> str:
     fresh = str(scan.get("made", ""))[:10] == now.date().isoformat()
     risk = scan.get("market")
     async with httpx.AsyncClient(timeout=20, follow_redirects=True) as c:
-        night, hold, tube, news = await asyncio.gather(
+        night, hold, tube, news, talk = await asyncio.gather(
             _part("美股", overnight_text(c)), _part("持股", holdings_text(c, uid)),
-            _part("分析師影片", analysts_text(c)), _part("新聞", news_text()))
-    from .ai_council import council_text
+            _part("分析師影片", analysts_text(c)), _part("新聞", news_text()),
+            _part("AI 討論", talk_text()))
     warn = broken
     if risk and not fresh:
         warn = f"⚠️ 今天的掃描沒有成功，以下是 {md(risk['d'])} 收盤的資料"
     elif scan.get("missing"):
         warn = "⚠️ 沒更新到：" + "、".join(scan["missing"][:8])
     return fit([notice, f"📅 {now.month}/{now.day} 今日判斷\n{verdict(risk)}", warn,
-                risk_text(risk) if risk else "⚠️ 大盤：今天還沒有資料", council_text(), night, hold,
+                risk_text(risk) if risk else "⚠️ 大盤：今天還沒有資料", talk, night, hold,
                 "" if broken else watch_text(ideas, scan), "" if broken else paper_text(ideas), tube, news],
                "研究資訊，不是投資建議，不保證獲利")
 

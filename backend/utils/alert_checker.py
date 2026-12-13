@@ -6,7 +6,7 @@ from datetime import datetime
 from sqlalchemy import select
 from ..models.database import AsyncSessionLocal, settings
 from ..models.models import Alert, Subscriber
-from ..services.twse_service import fetch_realtime_quote
+from ..services.twse_service import fetch_trigger_quote
 from loguru import logger
 
 # ── 批次推送緩衝區 ─────────────────────────────────────────────────────────────
@@ -88,7 +88,7 @@ async def check_all_alerts():
 
     async def _safe_quote(code):
         try:
-            return code, await fetch_realtime_quote(code)
+            return code, await fetch_trigger_quote(code)
         except Exception as e:
             return code, {}
 
@@ -104,7 +104,7 @@ async def check_all_alerts():
 
 async def _check_single(alert: Alert, quote: dict = None):
     if quote is None:
-        quote = await fetch_realtime_quote(alert.stock_code)
+        quote = await fetch_trigger_quote(alert.stock_code)
     price  = quote.get("price", 0)
     change = quote.get("change", 0)
     if not price:
@@ -171,7 +171,7 @@ async def _buffer_alert(alert: Alert, trigger_msg: str, name: str):
     msg = (
         f"⚠️ 股價警報\n"
         f"{alert.stock_code} {name}\n"
-        f"{trigger_msg}\n"
+        f"{trigger_msg}（報價約延遲 20 分鐘）\n"
         f"類型：{_type_label(alert.alert_type)}"
     )
 
@@ -222,7 +222,7 @@ async def check_watchlist_triggers():
     now = time.time()
     for item in items:
         try:
-            quote = await fetch_realtime_quote(item.stock_code)
+            quote = await fetch_trigger_quote(item.stock_code)
             price = quote.get("price", 0)
             if not price:
                 continue
@@ -233,14 +233,14 @@ async def check_watchlist_triggers():
                 if now - _WATCHLIST_TRIGGERED.get(key, 0) >= _WATCHLIST_COOLDOWN:
                     triggered_msgs.append((key, (
                         f"🔻 [{item.stock_code}] {item.stock_name or ''}\n"
-                        f"現價 {price} 已觸及停損價 {item.stop_loss}！"
+                        f"現價 {price} 已觸及停損價 {item.stop_loss}（報價約延遲 20 分鐘）"
                     )))
             if item.target_price and price >= item.target_price:
                 key = (item.user_id or "", item.stock_code, "tp")
                 if now - _WATCHLIST_TRIGGERED.get(key, 0) >= _WATCHLIST_COOLDOWN:
                     triggered_msgs.append((key, (
                         f"🚀 [{item.stock_code}] {item.stock_name or ''}\n"
-                        f"現價 {price} 已達目標價 {item.target_price}！"
+                        f"現價 {price} 已達目標價 {item.target_price}（報價約延遲 20 分鐘）"
                     )))
 
             for key, msg in triggered_msgs:

@@ -11,7 +11,7 @@ _TTL = 3600  # 1 hr (refresh Sunday)
 
 
 async def get_weekplan(uid: str = "") -> dict:
-    key = "weekplan"
+    key = f"weekplan:{uid}"          # 內容含個人自選股，不能共用
     now = time.time()
     if key in _cache and now - _cache_ts.get(key, 0) < _TTL:
         return _cache[key]
@@ -78,11 +78,14 @@ def _build_plan(events: dict, rotation: dict, scorecard: dict, watchlist: list) 
     inflow    = rot_data.get("inflow", [])
 
     # Scorecard
-    total = scorecard.get("total", 0)
+    total = scorecard.get("total")
     bias  = scorecard.get("bias", "中性")
 
     # Strategy direction
-    if total >= 3:
+    if total is None:
+        direction  = "資料不足，不判斷"
+        pos_advice = "籌碼評分沒有真實資料，這週不給倉位建議"
+    elif total >= 3:
         direction = "偏多布局"
         pos_advice= "建議維持七成倉位，重點布局領漲族群"
     elif total >= 1:
@@ -126,7 +129,7 @@ def format_weekplan_report(data: dict) -> str:
         "中性偏空": "📉", "偏空防守": "🔴",
     }
     icon    = DIR_ICON.get(plan.get("direction", "觀望"), "📊")
-    score   = plan.get("score", 0)
+    score   = plan.get("score")
     focus   = plan.get("focus", [])
     key_ev  = plan.get("key_events", [])
     wl_disp = plan.get("watchlist", wl)
@@ -134,7 +137,7 @@ def format_weekplan_report(data: dict) -> str:
     lines = [
         f"📋 下週策略報告  {plan.get('week', '')}",
         "─" * 36, "",
-        f"📊 籌碼評分：{score:+.1f} / 10",
+        "📊 籌碼評分：沒有真實資料" if score is None else f"📊 籌碼評分：{score:+.1f} / 10",
         f"多空方向：{icon} {plan.get('direction', '─')}（{plan.get('bias', '─')}）",
         "",
         "📌 倉位建議",

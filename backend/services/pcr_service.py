@@ -35,28 +35,24 @@ async def get_pcr_data() -> dict:
 
 
 async def _fetch_pcr() -> dict:
-    import asyncio
-    taifex_task = _scrape_taifex_pcr()
-    hist_task   = _get_hist_pcr()
-
-    pcr_data, hist = await asyncio.gather(taifex_task, hist_task, return_exceptions=True)
-    pcr_data = pcr_data if isinstance(pcr_data, dict) else {}
-    hist     = hist     if isinstance(hist, list)     else []
-
-    put_oi  = pcr_data.get("put_oi", 0)
-    call_oi = pcr_data.get("call_oi", 0)
-    put_vol  = pcr_data.get("put_vol", 0)
-    call_vol = pcr_data.get("call_vol", 0)
-
-    pcr_oi  = round(put_oi  / call_oi,  3) if call_oi  > 0 else None
-    pcr_vol = round(put_vol / call_vol, 3) if call_vol > 0 else None
-    pcr     = pcr_oi or pcr_vol or _fallback_pcr()
+    try:
+        rows = await _pcr_rows()
+    except Exception as e:
+        logger.warning(f"[pcr] taifex: {type(e).__name__}")
+        rows = []
+    if not rows:
+        no_data("選擇權 PCR")
+    put_oi, call_oi, put_vol, call_vol = (rows[0][k] for k in ("put_oi", "call_oi", "put_vol", "call_vol"))
+    pcr_oi, pcr_vol = round(put_oi / call_oi, 3), round(put_vol / call_vol, 3)
+    pcr  = pcr_oi
+    hist = [round(x["put_oi"] / x["call_oi"], 3) for x in rows]
 
     pct   = _calc_percentile(pcr, hist)
     level = _get_level(pcr)
     signal, sentiment = _gen_signal(pcr, pct)
 
     return {
+        "date":      rows[0]["date"],
         "pcr":       pcr,
         "pcr_oi":    pcr_oi,
         "pcr_vol":   pcr_vol,
@@ -73,43 +69,19 @@ async def _fetch_pcr() -> dict:
     }
 
 
-async def _scrape_taifex_pcr() -> dict:
-    import httpx, re
-    try:
-        url = "https://www.taifex.com.tw/cht/3/futAndOptDailyMarketReport"
-        async with httpx.AsyncClient(timeout=12, headers={"User-Agent": "Mozilla/5.0"}) as cl:
-            r = await cl.get(url)
-        text = r.text
-        nums = re.findall(r'[\d,]{5,}', text)
-        nums = [int(n.replace(",", "")) for n in nums if int(n.replace(",", "")) > 1000]
-        if len(nums) >= 4:
-            return {"put_oi": nums[0], "call_oi": nums[1],
-                    "put_vol": nums[2], "call_vol": nums[3]}
-    except Exception as e:
-        logger.debug(f"[pcr] taifex scrape: {e}")
-    return {}
-
-
-async def _get_hist_pcr() -> list:
-    try:
-        import httpx, re
-        url = "https://www.taifex.com.tw/cht/3/pcRatio"
-        async with httpx.AsyncClient(timeout=12, headers={"User-Agent": "Mozilla/5.0"}) as cl:
-            r = await cl.get(url)
-        vals = re.findall(r'(\d+\.\d+)', r.text)
-        hist = [float(v) for v in vals if 0.3 < float(v) < 3.0]
-        return hist[:60] if hist else _fallback_hist()
-    except Exception as e:
-        logger.debug(f"[pcr] hist: {e}")
-        return _fallback_hist()
-
-
-def _fallback_pcr() -> float:
-    no_data("選擇權 PCR")
-
-
-def _fallback_hist() -> list:
-    no_data("選擇權 PCR")
+async def _pcr_rows() -> list[dict]:
+    """期交所開放資料：臺指選擇權賣權／買權量與未平倉量，新到舊。"""
+    import httpx
+    async with httpx.AsyncClient(timeout=15) as cl:
+        r = await cl.get("https://openapi.taifex.com.tw/v1/PutCallRatio")
+        r.raise_for_status()
+        raw = r.json()
+    rows = []
+    for x in raw:
+        put_vol, call_vol, put_oi, call_oi = (int(str(x[k]).replace(",", "")) for k in ("PutVolume", "CallVolume", "PutOI", "CallOI"))
+        if call_oi > 0 and call_vol > 0:
+            rows.append({"date": str(x["Date"]), "put_vol": put_vol, "call_vol": call_vol, "put_oi": put_oi, "call_oi": call_oi})
+    return sorted(rows, key=lambda x: x["date"], reverse=True)
 
 
 def _calc_percentile(pcr: float, hist: list) -> float:

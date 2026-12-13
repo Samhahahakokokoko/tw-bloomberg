@@ -194,7 +194,7 @@ def format_video_notification(ch: dict, video: dict, va) -> str:
     if vid_url:
         lines += ["", f"🔗 {vid_url}"]
     if has_trans:
-        lines += ["（✅ 已分析字幕逐字稿）"]
+        lines += ["（AI 看過整支影片後的重點整理，可能有誤）"]
     return "\n".join(lines)
 
 

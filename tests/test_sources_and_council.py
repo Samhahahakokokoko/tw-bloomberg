@@ -127,8 +127,8 @@ def answer(text, sec=None, finish="STOP", **cand):
     return httpx.Response(200, json=js)
 
 
-VIDEO = dict(view="偏空", summary="先不要追高", points=["大盤在 39424 有壓力", "加入會員看更多"], levels=["39424 月線"], stocks=[], promotes=True)
-JUDGE = dict(stance="等待確認", summary="先等指數站回 39424 再說", bull="夜盤上漲", bear="會跌到 12345", disagree="反彈是否延續", wait_for=["收盤高於 39424", "看 99999"])
+VIDEO = dict(view="偏空", summary="先不要追高", points=["大盤在 39424 有壓力", "加入會員看更多"], levels=["39424 月線"], stocks=[], promotes=True, last_at="09:55")
+JUDGE = dict(stance="等待確認", summary="先等指數站回 20 日線再說", bull="美股半導體上漲", bear="會跌到 12345", disagree="反彈是否延續", wait_for=["收盤站回 60 日線", "看 99999"])
 
 
 def client(fn):
@@ -141,8 +141,8 @@ def test_durations_and_chunks():
 
 
 def test_video_counts_only_when_every_second_was_processed():
-    async def a(sec):
-        async with client(lambda r: answer(json.dumps(VIDEO), sec)) as c:
+    async def a(sec, last="16:30"):
+        async with client(lambda r: answer(json.dumps(VIDEO | {"last_at": last}), sec)) as c:
             return await ac.read_video(c, ac.Budget(), "abc", 1000)
     import os
     os.environ.setdefault("GEMINI_API_KEY", "test-key")
@@ -150,6 +150,8 @@ def test_video_counts_only_when_every_second_was_processed():
     assert n["view"] == "偏空" and n["promotes"] and n["points"] == ["大盤在 39424 有壓力"]      # 招攬的那點拿掉
     with pytest.raises(ac.CouncilError, match="not fully processed"):
         go(a(300))
+    with pytest.raises(ac.CouncilError, match="before the end"):
+        go(a(1000, "05:00"))
 
 
 def test_cut_off_answer_is_a_failure(store):
@@ -178,10 +180,17 @@ def test_news_counts_only_pages_that_were_opened(store):
     assert go(a({})) == ("", 0)
 
 
-def test_numbers_must_come_from_the_data():
-    assert ac.grounded("月線 39,424，跌 5.80%", "39424 … 5.8%")
-    assert not ac.grounded("看到 41000", "39424")
-    assert ac.grounded("等 3 天", "")
+def test_conclusions_may_not_carry_figures():
+    for ok in ("先等指數站回 20 日線", "觀察 3 天", "外資態度一致"):
+        assert ac.no_figures(ok), ok
+    for bad in ("外資賣超 80 億", "外資賣超八十億", "跌破 39,424", "跌五成", "上漲 3%", "看１２３"):
+        assert not ac.no_figures(bad), bad
+
+
+def test_gemini_is_never_asked_to_open_a_blocked_site():
+    for bad in ("https://mops.twse.com.tw/x", "https://www.twse.com.tw/", "http://TWSE.com.tw./", "ftp://a.b/c", "", None, "https://[bad"):
+        assert not ac.may_read(bad), bad
+    assert ac.may_read("https://news.example.com/1")
 
 
 def test_debate_drops_unsupported_numbers_and_names_who_spoke(store, monkeypatch):
@@ -196,7 +205,7 @@ def test_debate_drops_unsupported_numbers_and_names_who_spoke(store, monkeypatch
         async with client(fn) as c:
             return await ac.debate(c, ac.Budget(), "月線 39424")
     r = go(a())
-    assert r["stance"] == "等待確認" and r["bear"] == "" and r["wait_for"] == ["收盤高於 39424"] and r["who"] == ["Gemini", "Gemini"]
+    assert r["stance"] == "等待確認" and r["bear"] == "" and r["wait_for"] == ["收盤站回 60 日線"] and r["who"] == ["Gemini", "Gemini"]
 
 
 def wire(monkeypatch, fn, trading=True):
@@ -240,7 +249,7 @@ def test_whole_morning_run_is_stored_once_and_shown_honestly(store, monkeypatch)
     wire(monkeypatch, backend(calls))
     go(ac.run_daily())
     t = ac.council_text()
-    assert "等待確認（未驗證" in t and "讀完影片 1/2 支、新聞 0 篇" in t and "不算互相印證" in t
+    assert "等待確認（未驗證" in t and "整支處理完的影片 1/2 支、新聞 0 篇" in t and "不算互相印證" in t
     assert ac.note("v1")["seconds"] == 600 and ac.note("v2") is None
     assert ac.load()["videos"]["v2"]["why"] == "查不到長度或還在直播"
     n = len(calls)
@@ -288,4 +297,72 @@ def test_no_video_is_started_when_only_debate_time_is_left(store, monkeypatch):
     monkeypatch.setattr(ac, "_now", lambda: datetime(2026, 12, 14, 8, 30, tzinfo=dj.TPE))
     go(ac.run_daily())
     assert ac.load()["videos"]["v1"]["why"] == "時間不夠"
-    assert "讀完影片 0/2 支" in ac.council_text()
+    assert "整支處理完的影片 0/2 支" in ac.council_text()
+
+
+@pytest.mark.parametrize("content", ["[]", "{\"days\": [1], \"videos\": {\"a\": 1}}", "not json"])
+def test_a_damaged_council_file_does_not_stop_the_morning_message(store, content):
+    (store / ac.FILE).write_text(content, encoding="utf-8")
+    assert ac.council_text().startswith("🤖 AI 討論：今天沒有完成") and ac.note("a") is None
+
+
+def test_council_failure_is_contained_in_its_own_section(monkeypatch):
+    monkeypatch.setattr(ac, "council_text", lambda: 1 / 0)
+    assert "AI 討論" in go(dj._part("AI 討論", dj.talk_text()))
+
+
+# ── 報價與警報 ────────────────────────────────────────────────────────────────
+
+def yahoo(price, at):
+    return httpx.Response(200, json={"chart": {"result": [{"meta": {"regularMarketPrice": price, "regularMarketTime": int(at), "chartPreviousClose": 100}}]}})
+
+
+def test_alerts_only_use_a_price_from_today(monkeypatch):
+    import time
+    from backend.services import twse_service as tw
+    real = httpx.AsyncClient
+    for at, want in ((time.time(), 95.0), (time.time() - 3 * 86400, None)):
+        monkeypatch.setattr(tw.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(lambda r: yahoo(95, at))))
+        assert go(tw.fetch_trigger_quote("2330")).get("price") == want
+
+
+def test_every_price_scanner_uses_the_trigger_quote():
+    for rel in ("backend/utils/alert_checker.py", "backend/services/price_alert_zone_service.py"):
+        assert "fetch_realtime_quote" not in (ROOT / rel).read_text(encoding="utf-8"), rel
+    s = (ROOT / "backend/services/stop_loss_service.py").read_text(encoding="utf-8")
+    assert "fetch_realtime_quote" not in s[s.index("async def scan_and_alert"):]
+
+
+def test_a_stock_without_a_trade_has_no_quote_instead_of_zero(monkeypatch):
+    from backend.services import report_screener as rs, twse_service as tw
+
+    async def twse():
+        return [{"Code": "9999", "ClosingPrice": "--", "Date": "1151211"}]
+
+    async def tpex():
+        return []
+    monkeypatch.setattr(rs, "_rt_cache", {"prices": {}})
+    monkeypatch.setattr(tw, "_raw_twse_daily_all", twse)
+    monkeypatch.setattr(tw, "_raw_tpex_daily_all", tpex)
+    assert go(tw.fetch_realtime_quote("9999")) == {}
+
+
+def test_put_call_ratio_reads_named_fields_only(monkeypatch):
+    from backend.services import pcr_service as pc
+    real = httpx.AsyncClient
+    row = {"Date": "20261211", "PutVolume": "324847", "CallVolume": "387129", "PutOI": "62493", "CallOI": "112104"}
+    for body, ok in (([row], True), ("<html>1.0 123456 99999", False), ([], False)):
+        monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=body))))
+        if ok:
+            d = go(pc._fetch_pcr())
+            assert (d["pcr"], d["date"]) == (0.557, "20261211") and pc.format_pcr_report(d)
+        else:
+            with pytest.raises(sp.NoRealData):
+                go(pc._fetch_pcr())
+
+
+def test_weekly_plan_without_a_score_gives_no_position_advice():
+    from backend.services import weekplan_service as wk
+    plan = wk._build_plan({}, {}, {}, [])
+    t = wk.format_weekplan_report({"plan": plan, "updated_at": "x"})
+    assert "沒有真實資料" in t and "+0.0" not in t and "成倉" not in t

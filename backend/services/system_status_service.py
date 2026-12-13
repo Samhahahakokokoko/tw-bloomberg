@@ -133,10 +133,14 @@ async def _fetch_system_status() -> dict:
     db_stats = {}
     try:
         from ..models.database import AsyncSessionLocal
-        from sqlalchemy import text
+        from sqlalchemy import inspect, text
         async with AsyncSessionLocal() as db:
+            have = await db.run_sync(lambda s: set(inspect(s.connection()).get_table_names()))
             tables = ["portfolio", "alerts", "trade_journal", "analyst_calls"]
             for table in tables:
+                if table not in have:
+                    db_stats[table] = "N/A"
+                    continue
                 try:
                     result = await db.execute(text(f"SELECT COUNT(*) FROM {table}"))
                     cnt = result.scalar()
