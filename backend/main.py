@@ -19,6 +19,7 @@ from .models.database import init_db, settings
 from .utils.access_guard import AdminOnlyMiddleware
 from .utils.data_dir import DATA_DIR
 from .utils.scheduler import start_scheduler
+from .utils.source_policy import NoRealData
 
 
 async def _startup_catchup() -> None:
@@ -188,6 +189,11 @@ async def health_detail():
             content={"status": "degraded", "detail": _startup_error},
         )
     return {"status": "ok", "version": "1.0.0"}
+
+
+@app.exception_handler(NoRealData)
+async def no_real_data_handler(request: Request, exc: NoRealData):
+    return JSONResponse(status_code=503, content={"detail": str(exc)})
 
 
 @app.exception_handler(Exception)

@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 from loguru import logger
 import asyncio
+from ..utils.source_policy import no_data, real_only
 
 _cache: dict = {}
 _cache_ts: dict = {}
@@ -15,7 +16,7 @@ async def get_scorecard() -> dict:
     now = time.time()
     if key in _cache and now - _cache_ts.get(key, 0) < _TTL:
         return _cache[key]
-    result = await _fetch_scorecard()
+    result = await real_only(_fetch_scorecard(), "市場評分卡")
     _cache[key] = result
     _cache_ts[key] = now
     return result
@@ -29,8 +30,8 @@ async def _fetch_scorecard() -> dict:
 
     inst_task  = _get_institutional()
     margin_task= _get_margin()
-    pcr_task   = pcr_service.get_pcr()
-    vix_task   = vix_service.get_vix()
+    pcr_task   = pcr_service.get_pcr_data()
+    vix_task   = vix_service.get_vix_data()
     big_task   = _get_bigplayer()
 
     inst, margin, pcr, vix, bigp = await asyncio.gather(
@@ -80,11 +81,7 @@ async def _get_institutional() -> dict:
         }
     except Exception as e:
         logger.debug(f"[scorecard] inst: {e}")
-        import random
-        return {
-            "foreign_net": random.randint(-50000, 80000) * 1000,
-            "trust_net":   random.randint(-10000, 15000) * 1000,
-        }
+        no_data("三大法人")
 
 
 async def _get_margin() -> dict:
@@ -94,8 +91,7 @@ async def _get_margin() -> dict:
         return data
     except Exception as e:
         logger.debug(f"[scorecard] margin: {e}")
-        import random
-        return {"usage_rate": random.uniform(25, 55), "balance": random.uniform(1500, 2500)}
+        no_data("融資使用率")
 
 
 async def _get_bigplayer() -> dict:
@@ -115,8 +111,7 @@ async def _get_bigplayer() -> dict:
                 pass
     except Exception as e:
         logger.debug(f"[scorecard] bigplayer: {e}")
-    import random
-    return {"big_pct": random.uniform(55, 72)}
+    no_data("大戶持股")
 
 
 def _calc_scores(inst: dict, margin: dict, pcr: dict, vix: dict, bigp: dict) -> dict:

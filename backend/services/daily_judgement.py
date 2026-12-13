@@ -578,15 +578,14 @@ def parse_feed(xml: str) -> list[dict]:
     return out
 
 
-async def analysts_text(c) -> str:
+async def new_videos(c) -> tuple[list[dict], int, int]:
+    """(新影片, 讀到的頻道數, 全部頻道數)"""
     from sqlalchemy import select
     from ..models.database import AsyncSessionLocal
     from ..models.models import Analyst
     async with AsyncSessionLocal() as db:
         rows = (await db.execute(select(Analyst.channel_id, Analyst.name).where(Analyst.is_active == True))).all()  # noqa: E712
     names = {cid: re.split(r"分析師|-", n or "")[0].strip() for cid, n in rows if cid}
-    if not names:
-        return ""
     now = now_tpe()
     since = now - timedelta(hours=72 if now.weekday() == 0 else 24)
     ok, vids = 0, []
@@ -603,13 +602,26 @@ async def analysts_text(c) -> str:
                 vids.append({**max(new, key=lambda v: v["at"]), "name": name})
         except Exception as e:
             logger.warning(f"[judgement] feed {cid}: {type(e).__name__}")
+    vids.sort(key=lambda v: v["at"], reverse=True)
+    return vids, ok, len(names)
+
+
+async def analysts_text(c) -> str:
+    from .ai_council import note
+    vids, ok, total = await new_videos(c)
+    if not total:
+        return ""
     if not ok:
         return "🎥 分析師影片：抓不到資料"
-    part = "" if ok == len(names) else f"（{len(names)} 個頻道讀到 {ok} 個）"
+    part = "" if ok == total else f"（{total} 個頻道讀到 {ok} 個）"
     if not vids:
         return "🎥 分析師：沒有新影片" + part
-    vids.sort(key=lambda v: v["at"], reverse=True)
-    return "🎥 分析師新影片（只列標題，準確度未驗證）" + part + "\n" + "\n".join(f"・{v['name']}：{v['title'][:42]}\n　youtu.be/{v['id']}" for v in vids[:4])
+    out = []
+    for v in vids[:5]:
+        n = note(v["id"])
+        out.append((f"・{v['name']}（{n['view']}{'，有招攬會員' if n['promotes'] else ''}）：{n['summary'] or v['title'][:42]}" if n
+                    else f"・{v['name']}（沒讀內容，只有標題）：{v['title'][:42]}") + f"\n　youtu.be/{v['id']}")
+    return "🎥 分析師新影片（準確度未驗證）" + part + "\n" + "\n".join(out)
 
 
 async def news_text() -> str:
@@ -667,13 +679,14 @@ async def build_message(uid: str, notice: str = "") -> str:
         night, hold, tube, news = await asyncio.gather(
             _part("美股", overnight_text(c)), _part("持股", holdings_text(c, uid)),
             _part("分析師影片", analysts_text(c)), _part("新聞", news_text()))
+    from .ai_council import council_text
     warn = broken
     if risk and not fresh:
         warn = f"⚠️ 今天的掃描沒有成功，以下是 {md(risk['d'])} 收盤的資料"
     elif scan.get("missing"):
         warn = "⚠️ 沒更新到：" + "、".join(scan["missing"][:8])
     return fit([notice, f"📅 {now.month}/{now.day} 今日判斷\n{verdict(risk)}", warn,
-                risk_text(risk) if risk else "⚠️ 大盤：今天還沒有資料", night, hold,
+                risk_text(risk) if risk else "⚠️ 大盤：今天還沒有資料", council_text(), night, hold,
                 "" if broken else watch_text(ideas, scan), "" if broken else paper_text(ideas), tube, news],
                "研究資訊，不是投資建議，不保證獲利")
 
@@ -764,6 +777,9 @@ async def catch_up() -> None:
         await morning_scan_job(1 if push else 3)
     if now.weekday() < 5 and push:
         await push_all()
+    elif now.weekday() < 5 and (7, 40) <= (now.hour, now.minute):
+        from .ai_council import run_daily
+        await run_daily()                  # 08:40 以後自己會跳過
 
 
 _push_lock = asyncio.Lock()

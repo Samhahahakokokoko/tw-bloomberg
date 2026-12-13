@@ -360,22 +360,7 @@ class AltDataEngine:
     # ── Mock 資料 ─────────────────────────────────────────────────────────────
 
     def _mock_ptt_signals(self) -> list[PTTBuzzSignal]:
-        import random
-        rng = random.Random(42)
-        stocks = [("2330", "BULLISH", 0.6), ("6669", "BULLISH", 0.4),
-                  ("2603", "BEARISH", -0.5), ("2454", "NEUTRAL", 0.1)]
-        results = []
-        for code, sent, score in stocks:
-            count = rng.randint(3, 20)
-            avg7d = rng.uniform(count * 0.5, count * 0.9)
-            results.append(PTTBuzzSignal(
-                stock_code=code, mention_count=count,
-                mention_7d_avg=round(avg7d, 1),
-                buzz_ratio=round(count / avg7d, 2),
-                sentiment=sent, sentiment_score=score,
-                buzz_level="HIGH" if count > 10 else "MEDIUM",
-            ))
-        return results
+        return []          # 抓不到就是沒有，不補亂數
 
 
 _engine: AltDataEngine | None = None

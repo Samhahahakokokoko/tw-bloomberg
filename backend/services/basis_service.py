@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 from loguru import logger
 import asyncio
+from ..utils.source_policy import no_data, real_only
 
 _cache: dict = {}
 _cache_ts: dict = {}
@@ -15,7 +16,7 @@ async def get_basis() -> dict:
     now = time.time()
     if key in _cache and now - _cache_ts.get(key, 0) < _TTL:
         return _cache[key]
-    result = await _fetch_basis()
+    result = await real_only(_fetch_basis(), "期現貨價差")
     _cache[key] = result
     _cache_ts[key] = now
     return result
@@ -86,12 +87,7 @@ async def _get_futures_quotes() -> dict:
 
 
 def _fallback_futures() -> dict:
-    import random
-    base = 22000 + random.randint(-500, 500)
-    return {
-        "near": {"close": base,       "chg": random.uniform(-100, 100), "chg_pct": 0.5, "name": "近月"},
-        "next": {"close": base + 50,  "chg": random.uniform(-100, 100), "chg_pct": 0.5, "name": "次月"},
-    }
+    no_data("期現貨價差")
 
 
 async def _get_spot_index() -> dict:
@@ -107,23 +103,12 @@ async def _get_spot_index() -> dict:
             return {"value": round(cls[-1], 2)}
     except Exception as e:
         logger.debug(f"[basis] spot: {e}")
-    import random
-    return {"value": round(22000 + random.uniform(-500, 500), 2)}
+    no_data("加權指數")
 
 
 async def _get_hist_basis() -> list:
     """近30日基差歷史（簡易估算）"""
-    try:
-        import httpx, random
-        # Use TX vs TWII difference pattern as proxy
-        url_f = "https://query1.finance.yahoo.com/v8/finance/chart/TWF%3DT?interval=1d&range=30d"
-        async with httpx.AsyncClient(timeout=10, headers={"User-Agent": "Mozilla/5.0"}) as cl:
-            r = await cl.get(url_f)
-        # Fallback to synthetic if parse fails
-        return [round(random.uniform(-50, 150), 2) for _ in range(30)]
-    except Exception as e:
-        import random
-        return [round(random.uniform(-50, 150), 2) for _ in range(30)]
+    return []          # 沒有真實的歷史基差來源
 
 
 def _calc_percentile(basis: float | None, hist: list) -> float | None:

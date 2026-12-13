@@ -16,28 +16,9 @@ ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
 
 
 async def fetch_transcript(video_id: str, max_chars: int = 3000) -> str:
-    """用 youtube-transcript-api 抓取影片字幕，回傳純文字"""
-    try:
-        import asyncio as _asyncio
-        from youtube_transcript_api import YouTubeTranscriptApi, NoTranscriptFound, TranscriptsDisabled
-
-        def _get():
-            try:
-                segments = YouTubeTranscriptApi.get_transcript(
-                    video_id, languages=["zh-TW", "zh-Hant", "zh", "zh-Hans", "en"]
-                )
-                return " ".join(s["text"] for s in segments)
-            except (NoTranscriptFound, TranscriptsDisabled):
-                return ""
-
-        text = await _asyncio.to_thread(_get)
-        return text[:max_chars] if text else ""
-    except ImportError:
-        logger.debug("[transcript] youtube-transcript-api not installed")
-        return ""
-    except Exception as e:
-        logger.debug(f"[transcript] {video_id}: {e}")
-        return ""
+    """已經由官方 Gemini API 讀完的影片重點；沒讀過就是空字串。不再自行抓字幕。"""
+    from .ai_council import note_text
+    return note_text(video_id)[:max_chars]
 
 from ..utils.credit_guard import is_exhausted as _credit_exhausted, mark_exhausted as _mark_credit_exhausted
 

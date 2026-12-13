@@ -354,10 +354,7 @@ async def build_optimal_portfolio(
             if price_fetcher:
                 series = await price_fetcher(code, lookback_days)
             else:
-                # mock：隨機漫步
-                rng = np.random.default_rng(int(code))
-                vals = 100 * np.cumprod(1 + rng.normal(0, 0.01, lookback_days))
-                series = pd.Series(vals)
+                return {"error": "沒有真實歷史價格，無法最佳化"}
             price_dict[code] = series
         except Exception as e:
             logger.warning(f"[PortfolioEngine] 無法取得 {code} 歷史價格: {e}")

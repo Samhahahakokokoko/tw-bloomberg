@@ -5,6 +5,7 @@ import time
 import re
 from loguru import logger
 import asyncio
+from ..utils.source_policy import no_data, real_only
 
 _cache: dict = {}
 _cache_ts: dict = {}
@@ -24,7 +25,7 @@ async def get_buzz(code: str) -> dict:
     now = time.time()
     if key in _cache and now - _cache_ts.get(key, 0) < _TTL:
         return _cache[key]
-    result = await _fetch_buzz(key)
+    result = await real_only(_fetch_buzz(key), "PTT 討論熱度")
     _cache[key] = result
     _cache_ts[key] = now
     return result
@@ -108,24 +109,7 @@ async def _scrape_ptt(code: str, name: str) -> dict:
 
 
 def _fallback_ptt(code: str, name: str) -> dict:
-    import random
-    post_count = random.randint(5, 60)
-    bull       = random.randint(1, post_count // 2)
-    bear       = random.randint(0, post_count // 3)
-    return {
-        "post_count":  post_count,
-        "push_count":  random.randint(10, 200),
-        "push_down":   random.randint(0, 30),
-        "total_push":  random.randint(-50, 300),
-        "bull_posts":  bull,
-        "bear_posts":  bear,
-        "titles":      [
-            f"[討論] {name} 今天走勢分析",
-            f"[標的] {name} 多方布局時機",
-            f"[心得] 操作 {name} 心得分享",
-        ],
-        "source":      "PTT Stock 版（模擬）",
-    }
+    no_data("PTT 討論熱度")
 
 
 async def _get_quote(code: str) -> dict:

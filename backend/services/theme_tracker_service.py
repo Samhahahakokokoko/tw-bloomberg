@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 from loguru import logger
 import asyncio
+from ..utils.source_policy import no_data, some_real
 
 _cache: dict = {}
 _cache_ts: dict = {}
@@ -43,7 +44,7 @@ async def get_theme(keyword: str = "") -> dict:
     now = time.time()
     if key in _cache and now - _cache_ts.get(key, 0) < _TTL:
         return _cache[key]
-    result = await _fetch_theme(key)
+    result = await some_real(_fetch_theme(key), "題材追蹤", "themes")
     _cache[key] = result
     _cache_ts[key] = now
     return result
@@ -124,8 +125,7 @@ async def _score_theme(theme_key: str, info: dict) -> dict:
         logger.debug(f"[theme] {theme_key}: {e}")
 
     if not returns:
-        import random
-        returns = [round(random.uniform(-2, 4), 2) for _ in stocks]
+        no_data("題材報酬率")
 
     avg_ret = round(sum(returns) / len(returns), 2)
     score   = avg_ret + (1 if avg_ret > 2 else 0)

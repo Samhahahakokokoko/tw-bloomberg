@@ -5,6 +5,7 @@ import time
 from loguru import logger
 import asyncio
 import re
+from ..utils.source_policy import no_data, real_only
 
 _cache: dict = {}
 _cache_ts: dict = {}
@@ -16,7 +17,7 @@ async def get_big_player(code: str) -> dict:
     now = time.time()
     if key in _cache and now - _cache_ts.get(key, 0) < _TTL:
         return _cache[key]
-    result = await _fetch_big_player(key)
+    result = await real_only(_fetch_big_player(key), "大戶持股比例")
     _cache[key] = result
     _cache_ts[key] = now
     return result
@@ -100,17 +101,7 @@ async def _fetch_holder_distribution(code: str) -> dict:
 
 
 def _fallback_dist(code: str) -> dict:
-    import random, datetime
-    big = round(40 + random.uniform(-10, 10), 2)
-    mid = round(20 + random.uniform(-5, 5),   2)
-    sml = round(100 - big - mid, 2)
-    hist = [round(big + random.uniform(-3, 3), 1) for _ in range(6)]
-    return {
-        "big_pct":   big, "mid_pct": mid, "small_pct": sml,
-        "big_chg":   round(random.uniform(-2, 2), 2),
-        "hist":      hist,
-        "data_date": datetime.date.today().strftime("%Y-%m-%d"),
-    }
+    no_data("大戶持股比例")
 
 
 async def _get_quote(code: str) -> dict:

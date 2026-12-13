@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 from loguru import logger
 import asyncio
+from ..utils.source_policy import no_data, some_real
 
 _cache: dict = {}
 _cache_ts: dict = {}
@@ -74,7 +75,7 @@ async def get_etf_compare(keyword: str) -> dict:
     now = time.time()
     if key in _cache and now - _cache_ts.get(key, 0) < _TTL:
         return _cache[key]
-    result = await _fetch_compare(key)
+    result = await some_real(_fetch_compare(key), "ETF 比較", "etfs")
     _cache[key] = result
     _cache_ts[key] = now
     return result
@@ -91,7 +92,7 @@ async def _fetch_compare(keyword: str) -> dict:
     )
     etfs = [e for e in etfs if isinstance(e, dict)]
     if not etfs:
-        etfs = etf_list
+        no_data("ETF 比較")
 
     recommendation = _recommend(etfs, sector)
     return {
@@ -134,17 +135,9 @@ async def _enrich_etf(etf: dict) -> dict:
             ret_1y  = round((closes[-1] - closes[0])   / closes[0]   * 100, 2)
             price   = round(closes[-1], 2)
         else:
-            import random
-            ret_1m = round(random.uniform(-5, 8), 2)
-            ret_3m = round(random.uniform(-3, 15), 2)
-            ret_1y = round(random.uniform(0, 25), 2)
-            price  = round(random.uniform(20, 100), 2)
+            no_data("ETF 報酬率")
     except Exception as e:
-        import random
-        ret_1m = round(random.uniform(-5, 8), 2)
-        ret_3m = round(random.uniform(-3, 15), 2)
-        ret_1y = round(random.uniform(0, 25), 2)
-        price  = round(random.uniform(20, 100), 2)
+        no_data("ETF 報酬率")
 
     return {**etf, "price": price, "ret_1m": ret_1m, "ret_3m": ret_3m, "ret_1y": ret_1y}
 

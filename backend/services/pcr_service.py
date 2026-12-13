@@ -5,6 +5,7 @@ import time
 from loguru import logger
 import asyncio
 import re
+from ..utils.source_policy import no_data, real_only
 
 _cache: dict = {}
 _cache_ts: dict = {}
@@ -27,7 +28,7 @@ async def get_pcr_data() -> dict:
     now = time.time()
     if key in _cache and now - _cache_ts.get(key, 0) < _TTL:
         return _cache[key]
-    result = await _fetch_pcr()
+    result = await real_only(_fetch_pcr(), "選擇權 PCR")
     _cache[key] = result
     _cache_ts[key] = now
     return result
@@ -104,13 +105,11 @@ async def _get_hist_pcr() -> list:
 
 
 def _fallback_pcr() -> float:
-    import random
-    return round(random.uniform(0.8, 1.4), 3)
+    no_data("選擇權 PCR")
 
 
 def _fallback_hist() -> list:
-    import random
-    return [round(random.uniform(0.7, 1.8), 3) for _ in range(60)]
+    no_data("選擇權 PCR")
 
 
 def _calc_percentile(pcr: float, hist: list) -> float:

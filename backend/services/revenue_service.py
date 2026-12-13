@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 from loguru import logger
 import asyncio
+from ..utils.source_policy import no_data, real_only
 
 _cache: dict = {}
 _cache_ts: dict = {}
@@ -15,7 +16,7 @@ async def get_revenue(code: str) -> dict:
     now = time.time()
     if key in _cache and now - _cache_ts.get(key, 0) < _TTL:
         return _cache[key]
-    result = await _fetch_revenue(key)
+    result = await real_only(_fetch_revenue(key), "月營收")
     _cache[key] = result
     _cache_ts[key] = now
     return result
@@ -119,21 +120,7 @@ def _parse_openapi_revenue(data: list) -> list:
 
 
 def _fallback_revenue(code: str) -> list:
-    import random, datetime
-    base = random.uniform(50, 500) * 1e8
-    result = []
-    for i in range(12):
-        dt = (datetime.date.today().replace(day=1) -
-              __import__("datetime").timedelta(days=30 * (11 - i)))
-        rev = int(base * random.uniform(0.85, 1.15))
-        mom = round(random.uniform(-10, 10), 1)
-        yoy = round(random.uniform(-5, 20),  1)
-        result.append({
-            "date": dt.strftime("%Y-%m"),
-            "revenue": rev, "revenue_b": round(rev / 1e8, 2),
-            "mom": mom, "yoy": yoy, "is_new_high": False,
-        })
-    return result
+    no_data("月營收")
 
 
 async def _get_quote(code: str) -> dict:

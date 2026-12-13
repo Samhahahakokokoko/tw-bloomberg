@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 import asyncio
-import random
 import time
 from loguru import logger
+from ..utils.source_policy import no_data, real_only
 
 _cache: dict = {}
 _cache_ts: dict = {}
@@ -18,7 +18,7 @@ async def get_chiphealth(code: str) -> dict:
     now = time.time()
     if key in _cache and now - _cache_ts.get(key, 0) < _TTL:
         return _cache[key]
-    result = await _fetch_chiphealth(code)
+    result = await real_only(_fetch_chiphealth(code), "籌碼健康度")
     _cache[key] = result
     _cache_ts[key] = now
     return result
@@ -148,8 +148,7 @@ async def _score_margin_level(code: str) -> tuple[int, str]:
         if code in _LARGE_CAPS:
             margin_ratio = 25.0
         else:
-            rng = random.Random(hash(code + "margin") % 2**31)
-            margin_ratio = rng.uniform(20, 70)
+            no_data("融資使用率")
 
     if margin_ratio < 30:
         pts = 20

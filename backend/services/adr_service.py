@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 from loguru import logger
 import asyncio
+from ..utils.source_policy import no_data, real_only
 
 _cache: dict = {}
 _cache_ts: dict = {}
@@ -15,7 +16,7 @@ async def get_adr() -> dict:
     now = time.time()
     if key in _cache and now - _cache_ts.get(key, 0) < _TTL:
         return _cache[key]
-    result = await _fetch_adr()
+    result = await real_only(_fetch_adr(), "ADR 價差")
     _cache[key] = result
     _cache_ts[key] = now
     return result
@@ -83,15 +84,7 @@ async def _get_tw_prices() -> dict:
 
 
 def _fallback_tw() -> dict:
-    import random
-    return {
-        "2330": round(random.uniform(850, 950), 0),
-        "2454": round(random.uniform(1100, 1300), 0),
-        "2317": round(random.uniform(100, 130), 1),
-        "2308": round(random.uniform(280, 320), 0),
-        "2303": round(random.uniform(48, 56), 1),
-        "3045": round(random.uniform(90, 110), 1),
-    }
+    no_data("ADR 價差")
 
 
 async def _get_adr_prices() -> dict:
@@ -120,15 +113,7 @@ async def _get_adr_prices() -> dict:
 
 
 def _fallback_adr() -> dict:
-    import random
-    return {
-        "TSM":  round(random.uniform(155, 175), 2),
-        "MDTF": round(random.uniform(68,  78),  2),
-        "PHX":  round(random.uniform(3.5, 4.5), 3),
-        "ASX":  round(random.uniform(8.5, 10),  2),
-        "UMC":  round(random.uniform(7.5, 9),   2),
-        "CHKP": round(random.uniform(2.8, 3.5), 2),
-    }
+    no_data("ADR 價差")
 
 
 async def _get_usd_twd() -> float:

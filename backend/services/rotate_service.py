@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 from loguru import logger
 import asyncio
+from ..utils.source_policy import no_data, real_only
 
 _cache: dict = {}
 _cache_ts: dict = {}
@@ -15,7 +16,7 @@ async def get_rotation() -> dict:
     now = time.time()
     if key in _cache and now - _cache_ts.get(key, 0) < _TTL:
         return _cache[key]
-    result = await _fetch_rotation()
+    result = await real_only(_fetch_rotation(), "類股輪動")
     _cache[key] = result
     _cache_ts[key] = now
     return result
@@ -94,8 +95,7 @@ async def _get_sector_performance() -> dict:
 
 
 def _fallback_perf() -> dict:
-    import random
-    return {s: round(random.uniform(-3, 5), 2) for s in _SECTOR_MAP}
+    no_data("類股輪動")
 
 
 async def _get_sector_flow() -> dict:
@@ -131,8 +131,7 @@ async def _get_sector_flow() -> dict:
         return result
     except Exception as e:
         logger.debug(f"[rotate] sector flow: {e}")
-        import random
-        return {s: round(random.uniform(-30, 50), 1) for s in _SECTOR_MAP}
+        no_data("類股量能")
 
 
 def _merge_sector_data(perf: dict, flow: dict) -> list:

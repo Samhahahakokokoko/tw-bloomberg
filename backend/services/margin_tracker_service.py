@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 from loguru import logger
 import asyncio
+from ..utils.source_policy import no_data, real_only
 
 _cache: dict = {}
 _cache_ts: dict = {}
@@ -15,7 +16,7 @@ async def get_margin_tracker() -> dict:
     now = time.time()
     if key in _cache and now - _cache_ts.get(key, 0) < _TTL:
         return _cache[key]
-    result = await _fetch_margin_tracker()
+    result = await real_only(_fetch_margin_tracker(), "融資融券")
     _cache[key] = result
     _cache_ts[key] = now
     return result
@@ -78,15 +79,7 @@ async def _get_market_margin() -> dict:
 
 
 def _fallback_margin() -> dict:
-    import random
-    bal = random.randint(180000, 250000)
-    return {
-        "balance":   bal,
-        "chg":       random.randint(-5000, 5000),
-        "limit":     300000,
-        "usage_pct": round(bal / 300000 * 100, 2),
-        "date":      time.strftime("%Y-%m-%d"),
-    }
+    no_data("融資融券")
 
 
 async def _get_market_short() -> dict:
@@ -111,8 +104,7 @@ async def _get_market_short() -> dict:
                     continue
     except Exception as e:
         logger.debug(f"[margin_tracker] market short: {e}")
-    import random
-    return {"balance": random.randint(50000, 100000), "chg": random.randint(-2000, 2000)}
+    no_data("融券餘額")
 
 
 async def _get_market_daytrade() -> dict:
@@ -132,8 +124,7 @@ async def _get_market_daytrade() -> dict:
             return {"total_vol": total_vol, "daytrade_vol": daytrade_v, "pct": pct}
     except Exception as e:
         logger.debug(f"[margin_tracker] daytrade: {e}")
-    import random
-    return {"total_vol": 0, "daytrade_vol": 0, "pct": round(random.uniform(25, 45), 1)}
+    no_data("當沖比例")
 
 
 def _gen_verdict(margin: dict, short: dict, daytrade: dict) -> str:

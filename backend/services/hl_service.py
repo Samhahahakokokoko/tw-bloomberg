@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 from loguru import logger
 import asyncio
+from ..utils.source_policy import no_data, real_only
 
 _cache: dict = {}
 _cache_ts: dict = {}
@@ -15,7 +16,7 @@ async def get_hl(code: str) -> dict:
     now = time.time()
     if key in _cache and now - _cache_ts.get(key, 0) < _TTL:
         return _cache[key]
-    result = await _fetch_hl(key)
+    result = await real_only(_fetch_hl(key), "歷史高低點")
     _cache[key] = result
     _cache_ts[key] = now
     return result
@@ -97,15 +98,7 @@ async def _get_52w(code: str) -> dict:
 
 
 def _fallback_52w(code: str) -> dict:
-    import random
-    base = random.uniform(100, 1000)
-    hi   = base * 1.3; lo = base * 0.7; cur = base
-    return {
-        "high": round(hi, 1), "low": round(lo, 1), "current": round(cur, 1),
-        "high_date": "2025-07-15", "low_date": "2025-01-20",
-        "from_high": round((cur - hi) / hi * 100, 1),
-        "from_low":  round((cur - lo) / lo  * 100, 1),
-    }
+    no_data("歷史高低點")
 
 
 async def _get_alltime(code: str) -> dict:
@@ -135,10 +128,7 @@ async def _get_alltime(code: str) -> dict:
         }
     except Exception as e:
         logger.debug(f"[hl] alltime {code}: {e}")
-        import random
-        base = random.uniform(100, 1000)
-        return {"ath": round(base * 1.8, 1), "atl": round(base * 0.3, 1),
-                "ath_date": "2021-01", "atl_date": "2020-03"}
+        no_data("歷史高低點")
 
 
 async def _get_quote(code: str) -> dict:

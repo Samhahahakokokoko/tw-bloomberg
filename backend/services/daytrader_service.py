@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 from loguru import logger
 import asyncio
+from ..utils.source_policy import no_data, real_only
 
 _cache: dict = {}
 _cache_ts: dict = {}
@@ -15,7 +16,7 @@ async def get_daytrader(code: str) -> dict:
     now = time.time()
     if key in _cache and now - _cache_ts.get(key, 0) < _TTL:
         return _cache[key]
-    result = await _fetch_daytrader(key)
+    result = await real_only(_fetch_daytrader(key), "隔日沖比例")
     _cache[key] = result
     _cache_ts[key] = now
     return result
@@ -114,8 +115,7 @@ def _calc_daytrade_ratio(hist: list, margin: list) -> list:
             net_flip = abs(margin[i].get("buy", 0) - margin[i].get("sell", 0))
             ratio = min(0.6, net_flip / vol * 10) if vol > 0 else 0.1
         else:
-            import random
-            ratio = round(random.uniform(0.10, 0.45), 2)
+            no_data("隔日沖比例")
         ratios.append(round(ratio * 100, 1))
     return ratios
 

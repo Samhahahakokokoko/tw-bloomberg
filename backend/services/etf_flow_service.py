@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 from loguru import logger
 import asyncio
+from ..utils.source_policy import no_data, some_real
 
 _cache: dict = {}
 _cache_ts: dict = {}
@@ -26,7 +27,7 @@ async def get_etf_flow() -> dict:
     now = time.time()
     if key in _cache and now - _cache_ts.get(key, 0) < _TTL:
         return _cache[key]
-    result = await _fetch_etf_flow()
+    result = await some_real(_fetch_etf_flow(), "ETF 資金流", "etfs")
     _cache[key] = result
     _cache_ts[key] = now
     return result
@@ -106,15 +107,7 @@ async def _get_etf_data(code: str) -> dict:
 
 
 def _fallback_etf(code: str) -> dict:
-    import random
-    return {
-        "close":          round(random.uniform(20, 200), 2),
-        "chg":            round(random.uniform(-2, 2), 2),
-        "volume":         random.randint(100000, 5000000),
-        "avg_vol_5d":     random.randint(100000, 3000000),
-        "net_shares_chg": random.randint(-500000, 500000),
-        "shares":         0,
-    }
+    no_data("ETF 資金流")
 
 
 def _summarize_by_category(etfs: list) -> dict:

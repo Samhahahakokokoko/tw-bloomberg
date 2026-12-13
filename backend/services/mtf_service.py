@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 from loguru import logger
 import asyncio
+from ..utils.source_policy import no_data, real_only
 
 _cache: dict = {}
 _cache_ts: dict = {}
@@ -15,7 +16,7 @@ async def get_mtf(code: str) -> dict:
     now = time.time()
     if key in _cache and now - _cache_ts.get(key, 0) < _TTL:
         return _cache[key]
-    result = await _fetch_mtf(key)
+    result = await real_only(_fetch_mtf(key), "多週期分析")
     _cache[key] = result
     _cache_ts[key] = now
     return result
@@ -91,21 +92,7 @@ async def _fetch_timeframe(code: str, interval: str, rng: str) -> dict:
 
 
 def _fallback_tf(code: str, interval: str) -> dict:
-    import random
-    price = random.uniform(100, 500)
-    return {
-        "interval": interval,
-        "price":    round(price, 2),
-        "ma5":      round(price * 0.98, 2),
-        "ma20":     round(price * 0.95, 2),
-        "ma60":     round(price * 0.90, 2),
-        "chg_pct":  round(random.uniform(-2, 2), 2),
-        "chg_5":    round(random.uniform(-5, 5), 2),
-        "trend":    "盤整",
-        "above_ma20": True,
-        "above_ma60": True,
-        "ma5_above_ma20": True,
-    }
+    no_data("多週期分析")
 
 
 def _calc_alignment(d: dict, w: dict, m: dict) -> str:

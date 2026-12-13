@@ -1111,12 +1111,12 @@ async def system_status():
     t0 = _time.monotonic()
     try:
         async with httpx.AsyncClient(timeout=6) as c:
-            r = await c.get("https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=tse_2330.tw&json=1&delay=0")
+            r = await c.get("https://openapi.twse.com.tw/v1/exchangeReport/MI_INDEX")
             ok = r.status_code == 200
         services["twse"] = {
             "name": "TWSE API", "status": "ok" if ok else "warning",
             "latency_ms": int((_time.monotonic() - t0) * 1000),
-            "message": "即時報價正常" if ok else f"HTTP {r.status_code}",
+            "message": "開放資料正常（收盤價，非即時）" if ok else f"HTTP {r.status_code}",
         }
     except Exception as e:
         services["twse"] = {

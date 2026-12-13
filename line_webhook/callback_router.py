@@ -319,37 +319,6 @@ def _register_default_routes(router: CallbackRouter) -> None:
 
 
 async def _mc_bg(strategy: str, uid: str) -> None:
-    """背景：蒙地卡羅 + 推送圖片"""
+    """蒙地卡羅需要實際交易紀錄；原本用假設勝率 58% 計算，已停用。"""
     from backend.services.line_push import push_line_messages
-
-    try:
-        from quant.montecarlo_engine import MonteCarloEngine
-        engine = MonteCarloEngine(n_sims=1000)
-        result = engine.run_mock(n_trades=60, win_rate=0.58)
-        path   = engine.generate_chart(result)
-
-        import os
-        BASE_URL = os.getenv("BASE_URL", "")
-        msgs = []
-        if path and BASE_URL:
-            img_url = f"{BASE_URL.rstrip('/')}/static/reports/{path.name}"
-            msgs.append({"type": "image",
-                          "originalContentUrl": img_url,
-                          "previewImageUrl":    img_url})
-
-        # 文字摘要
-        r = result
-        text = (
-            f"🎲 蒙地卡羅結果（{r.n_sims:,}次模擬）\n"
-            f"{'─'*22}\n"
-            f"最大回撤（P95）：{r.max_dd_p95*100:.1f}%\n"
-            f"爆倉機率：{r.bankruptcy_prob*100:.2f}%\n"
-            f"損失20%機率：{r.ruin_prob_20*100:.1f}%\n"
-            f"最終報酬（均值）：{r.final_return_mean*100:+.1f}%\n"
-            f"夏普穩定性（σ）：{r.sharpe_std:.3f}"
-        )
-        msgs.append({"type": "text", "text": text})
-
-        await push_line_messages(uid, msgs[:5], timeout=20, context="callback.mc_bg")
-    except Exception as e:
-        logger.error("[mc_bg] %s", e)
+    await push_line_messages(uid, [{"type": "text", "text": "❌ 蒙地卡羅模擬需要實際交易紀錄，目前沒有，不顯示估計值"}], timeout=20, context="callback.mc_bg")

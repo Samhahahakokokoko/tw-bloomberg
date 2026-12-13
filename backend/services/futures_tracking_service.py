@@ -5,6 +5,7 @@ import time
 from loguru import logger
 import asyncio
 import re
+from ..utils.source_policy import no_data, real_only
 
 _cache: dict | None = None
 _cache_ts: float = 0.0
@@ -17,7 +18,7 @@ async def get_futures_data() -> dict:
     if _cache and now - _cache_ts < _TTL:
         return _cache
 
-    result = await _fetch_futures()
+    result = await real_only(_fetch_futures(), "外資期貨部位")
     _cache = result
     _cache_ts = now
     return result
@@ -90,11 +91,7 @@ def _parse_taifex_table(html: str) -> dict:
 
 
 def _fallback_positions() -> dict:
-    import random
-    net = random.randint(-20000, 20000)
-    long_p = max(0, 30000 + net // 2)
-    short_p = max(0, 30000 - net // 2)
-    return {"long": long_p, "short": short_p, "net": net}
+    no_data("外資期貨部位")
 
 
 async def _fetch_taifex_history() -> list[dict]:
@@ -124,18 +121,7 @@ async def _fetch_taifex_history() -> list[dict]:
 
 
 def _fallback_history() -> list[dict]:
-    from datetime import date, timedelta
-    import random
-    history = []
-    base = random.randint(-10000, 10000)
-    for i in range(5, 0, -1):
-        d = date.today() - timedelta(days=i)
-        net = base + random.randint(-3000, 3000)
-        history.append({"date": d.strftime("%m/%d"), "net": net,
-                         "long": max(0, 30000 + net // 2),
-                         "short": max(0, 30000 - net // 2)})
-        base = net
-    return history
+    no_data("外資期貨部位")
 
 
 def _calc_trend(history: list[dict]) -> str:

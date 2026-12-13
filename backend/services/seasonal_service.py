@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 from datetime import date, datetime
 from loguru import logger
+from ..utils.source_policy import no_data, real_only
 
 _cache: dict = {}
 _cache_ts: dict = {}
@@ -15,7 +16,7 @@ async def get_seasonal(code: str) -> dict:
     now = time.time()
     if key in _cache and now - _cache_ts.get(key, 0) < _TTL:
         return _cache[key]
-    result = await _fetch_seasonal(key)
+    result = await real_only(_fetch_seasonal(key), "季節性統計")
     _cache[key] = result
     _cache_ts[key] = now
     return result
@@ -119,20 +120,7 @@ def _season_suggestion(cur_month: int, cur_ret: float,
 
 
 def _fallback_seasonal(code: str) -> dict:
-    import random
-    month_avg = {m: round(random.uniform(-3, 4), 2) for m in range(1, 13)}
-    cur = date.today().month
-    return {
-        "code":        code,
-        "month_avg":   month_avg,
-        "best_month":  max(month_avg, key=lambda x: month_avg[x]),
-        "worst_month": min(month_avg, key=lambda x: month_avg[x]),
-        "ex_div_info": _get_ex_div_info(code),
-        "cur_month":   cur,
-        "cur_ret":     month_avg.get(cur, 0.0),
-        "season_tip":  "資料載入中，以歷史統計規律供參考",
-        "years_data":  0,
-    }
+    no_data("季節性統計")
 
 
 _MONTH_ZH = ["", "一月", "二月", "三月", "四月", "五月", "六月",

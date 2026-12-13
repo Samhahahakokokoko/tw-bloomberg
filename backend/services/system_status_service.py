@@ -135,13 +135,15 @@ async def _fetch_system_status() -> dict:
         from ..models.database import AsyncSessionLocal
         from sqlalchemy import text
         async with AsyncSessionLocal() as db:
-            tables = ["portfolio", "alerts", "journal_entries", "analyst_calls"]
+            tables = ["portfolio", "alerts", "trade_journal", "analyst_calls"]
             for table in tables:
                 try:
                     result = await db.execute(text(f"SELECT COUNT(*) FROM {table}"))
                     cnt = result.scalar()
                     db_stats[table] = cnt
                 except Exception as e:
+                    logger.warning(f"[sysstatus] count {table}: {type(e).__name__}")
+                    await db.rollback()          # 不然後面每張表都會跟著失敗
                     db_stats[table] = "N/A"
     except Exception as e:
         logger.debug(f"[sysstatus] db_stats: {e}")
@@ -247,7 +249,7 @@ def format_system_status_report(data: dict) -> str:
     label_map = {
         "portfolio": "持倉記錄",
         "alerts": "警報設定",
-        "journal_entries": "投資日記",
+        "trade_journal": "投資日記",
         "analyst_calls": "分析師記錄",
     }
     for tbl, cnt in db_stats.items():

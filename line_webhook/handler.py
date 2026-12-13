@@ -119,6 +119,8 @@ async def _dispatch_event(event) -> None:
 
     except Exception as e:
         import traceback as _tb
+        from backend.utils.source_policy import NoRealData
+        say = f"❌ {e}" if isinstance(e, NoRealData) else "⚠️ 系統暫時無法回應，請稍後再試"
         tb_str = _tb.format_exc().replace('\n', ' | ')
         logger.error(f"Event error: {e} || TRACE: {tb_str}")
         if reply_token:
@@ -127,7 +129,7 @@ async def _dispatch_event(event) -> None:
                     await AsyncMessagingApi(c).reply_message(
                         ReplyMessageRequest(
                             reply_token=reply_token,
-                            messages=[TextMessage(text="⚠️ 系統暫時無法回應，請稍後再試")]
+                            messages=[TextMessage(text=say)]
                         )
                     )
             except Exception as e:
@@ -200,6 +202,9 @@ async def _reply_by_token(reply_token: str, messages: list[dict]) -> bool:
 
 def _fmt_err(prefix: str, e: Exception) -> str:
     """將例外轉換為使用者友善的中文訊息，隱藏技術細節"""
+    from backend.utils.source_policy import NoRealData
+    if isinstance(e, NoRealData):
+        return f"❌ {e}"
     msg = str(e).lower()
     if any(k in msg for k in ("timeout", "timed out", "connect", "connection")):
         return f"❌ {prefix}：連線逾時，請稍後再試"
@@ -2678,7 +2683,7 @@ async def _cmd_margin(code: str) -> list:
     from backend.services.margin_service import fetch_margin_today
     d = await fetch_margin_today(code)
     if not d:
-        return [_text(f"❌ 查無 {code} 融資券", qr_items(("📈 報價", f"/quote {code}")))]
+        return [_text(f"❌ {code} 融資券：證交所主站不自動抓取，請到官網查詢", qr_items(("📈 報價", f"/quote {code}")))]
 
     m_bal  = d.get("margin_balance", 0)
     m_chg  = d.get("margin_change",  0)
@@ -4189,9 +4194,7 @@ async def _cmd_flow(uid: str) -> list:
         ))]
     except Exception as e:
         logger.error("[flow] {}", e)
-        from quant.capital_flow_engine import CapitalFlowEngine
-        snap = CapitalFlowEngine().mock_snapshot()
-        return [_text(snap.format_line())]
+        return [_text(_fmt_err("資金流向", e))]
 
 
 async def _cmd_alpha_health(uid: str) -> list:
@@ -4659,7 +4662,7 @@ async def _cmd_chip(code: str) -> list:
 
         rows = await fetch_chip_history(code, days=5)
         if not rows:
-            return [_text(f"❌ {code} 籌碼資料暫無（T86 可能尚未更新）")]
+            return [_text(f"❌ {code} 籌碼資料暫無（證交所主站不自動抓取）")]
 
         # 統計 5 日合計
         f5 = sum(r.get("foreign_net", 0) for r in rows)
@@ -5155,25 +5158,8 @@ async def _backtest_bg(strategy: str, label: str, uid: str) -> None:
 
 
 def _mock_kline_90d(stock_code: str) -> "pd.DataFrame":
-    """90 天 mock K 線（無 API 時使用）"""
-    import numpy as np
-    import pandas as pd
-    seed  = sum(ord(c) for c in stock_code)
-    rng   = np.random.default_rng(seed)
-    n     = 90
-    dates = pd.date_range(
-        (pd.Timestamp.now() - pd.Timedelta(days=130)).strftime("%Y-%m-%d"),
-        periods=n, freq="B"
-    )
-    close = 550.0 * np.cumprod(1 + rng.normal(0.0003, 0.012, n))
-    return pd.DataFrame({
-        "date":   dates,
-        "open":   close * rng.uniform(0.990, 1.010, n),
-        "high":   close * rng.uniform(1.000, 1.025, n),
-        "low":    close * rng.uniform(0.975, 1.000, n),
-        "close":  close,
-        "volume": rng.integers(20_000_000, 80_000_000, n).astype(float),
-    })
+    from backend.utils.source_policy import no_data
+    no_data("這檔股票的日線")
 
 
 def _gen_strategy_signals(feat_df: "pd.DataFrame", strategy: str) -> "pd.Series":
@@ -6050,18 +6036,7 @@ async def _push_report_bg(group: str, uid: str) -> None:
 
 async def _push_text_summary(group: str, uid: str) -> None:
     """無公開 URL 時，改推文字摘要"""
-    from backend.services.generate_report_image import get_mock_data, LABEL_DEFS
-
-    stocks = get_mock_data(group)
-    lines = [f"📊 {group}選股表 {__import__('datetime').date.today()}", "─" * 22]
-    for s in stocks[:6]:
-        sign = "+" if s.change_pct > 0 else ""
-        tag_str = " ".join(s.tags) if s.tags else ""
-        lines.append(
-            f"{s.stock_id} {s.name} {sign}{s.change_pct:.2f}%\n"
-            f"  分:{s.model_score:.0f} 籌:{s.chip_5d/1000:+.1f}k {tag_str}"
-        )
-    text = "\n".join(lines)
+    text = f"❌ {group}選股表的圖片產生失敗，請稍後再試"
     await push_line_messages(uid, [{"type": "text", "text": text[:5000]}], timeout=10, context="handler.push_text_summary")
 
 

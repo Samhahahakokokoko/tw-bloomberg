@@ -28,6 +28,8 @@ from typing import Callable
 import httpx
 from loguru import logger
 
+from .source_policy import NoRealData, SourceDisabled
+
 
 def retry(
     max_attempts: int = 3,
@@ -52,6 +54,9 @@ def retry(
             for attempt in range(1, max_attempts + 1):
                 try:
                     return await func(*args, **kwargs)
+
+                except (SourceDisabled, NoRealData):
+                    raise                              # 規則擋下的，重試也沒用
 
                 except httpx.HTTPStatusError as exc:
                     status = exc.response.status_code

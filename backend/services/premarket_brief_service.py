@@ -5,6 +5,7 @@ import time
 from loguru import logger
 import asyncio
 import re
+from ..utils.source_policy import no_data, real_only
 
 _cache: dict = {}
 _cache_ts: dict = {}
@@ -16,7 +17,7 @@ async def get_premarket_brief() -> dict:
     now = time.time()
     if key in _cache and now - _cache_ts.get(key, 0) < _TTL:
         return _cache[key]
-    result = await _build_premarket_brief()
+    result = await real_only(_build_premarket_brief(), "盤前簡報")
     _cache[key] = result
     _cache_ts[key] = now
     return result
@@ -123,8 +124,7 @@ async def _get_foreign_futures() -> dict:
             return {"net_oi": ints[0], "chg_oi": ints[1]}
     except Exception as e:
         logger.debug(f"[premarket] foreign_futures: {e}")
-    import random
-    return {"net_oi": random.randint(-20000, 20000), "chg_oi": random.randint(-5000, 5000)}
+    no_data("外資期貨部位")
 
 
 async def _get_today_events() -> list:

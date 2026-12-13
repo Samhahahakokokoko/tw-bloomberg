@@ -37,7 +37,8 @@ from .backtest_engine import BacktestEngine, BacktestReport
 from .risk_engine import RiskEngine, MarketRegime
 from .portfolio_engine import PortfolioEngine
 from .feedback_engine import FeedbackEngine, get_feedback_engine
-from .strategy_engine import StrategyEngine, MOCK_STOCKS as _MOCK_STOCKS
+from backend.utils.source_policy import no_data
+from .strategy_engine import StrategyEngine
 from .confidence_engine import ConfidenceEngine
 from .odd_lot_engine import OddLotEngine
 from .signal_db import SignalDB, get_signal_db
@@ -620,15 +621,8 @@ async def strategy_recommend(
     except Exception as e:
         pass
 
-    # fallback：用 MOCK_STOCKS 即時計算
     if not signals:
-        batch = _strategy_engine.batch_evaluate(
-            _MOCK_STOCKS,
-            strategy=strategy,
-            regime=regime,
-            min_confidence=min_confidence,
-        )
-        signals = [s.to_dict() for s in batch[:limit]]
+        no_data("今日策略訊號")
 
     # 市場狀態說明
     regime_labels = {
@@ -655,36 +649,7 @@ async def strategy_compare(
     比較兩檔股票的策略評分，輸出哪個信心較高、風險較低、建議選擇。
     若在 MOCK_STOCKS 找不到，以 code 的 hash 產生 mock 資料。
     """
-    def _find_or_mock(code: str) -> dict:
-        for s in _MOCK_STOCKS:
-            if s["stock_id"] == code:
-                return s
-        # 根據 code 生成 deterministic mock
-        seed = sum(ord(c) for c in code)
-        rng  = np.random.default_rng(seed)
-        return {
-            "stock_id": code, "name": code,
-            "momentum_20d":     float(rng.uniform(0.95, 1.15)),
-            "foreign_buy_days": int(rng.integers(-5, 8)),
-            "volume_ratio":     float(rng.uniform(0.7, 2.0)),
-            "dividend_yield":   float(rng.uniform(0, 8)),
-            "pe_ratio":         float(rng.uniform(8, 30)),
-            "eps_stability":    float(rng.uniform(0.3, 0.95)),
-            "foreign_net":      float(rng.uniform(-2000, 5000)),
-            "trust_net":        float(rng.uniform(-500, 1000)),
-            "dealer_net":       float(rng.uniform(-200, 300)),
-            "chip_concentration": float(rng.uniform(40, 85)),
-            "volatility":       float(rng.uniform(0.007, 0.025)),
-            "max_drawdown":     float(rng.uniform(0.03, 0.25)),
-            "close":            float(rng.uniform(30, 1200)),
-            "atr14":            float(rng.uniform(0.5, 30)),
-        }
-
-    data_a = _find_or_mock(code_a)
-    data_b = _find_or_mock(code_b)
-
-    result = _strategy_engine.compare(data_a, data_b, regime=regime)
-    return result
+    no_data("兩檔策略比較")          # 原本用示範股票與亂數計算
 
 
 @router.post("/odd_lot/calc", summary="零股計算")
@@ -736,7 +701,7 @@ async def strategy_screener(
     """
     從 mock 股票池篩選符合條件的標的（生產環境改成從 strategy_signals 表查詢）。
     """
-    results = _strategy_engine.batch_evaluate(_MOCK_STOCKS, strategy=strategy, min_confidence=min_confidence)
+    no_data("策略篩選")          # 原本用示範股票計算
     if action:
         results = [s for s in results if s.action.value == action]
     if risk_level:

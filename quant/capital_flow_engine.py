@@ -24,6 +24,8 @@ from datetime import datetime
 from typing import Optional
 import json
 
+from backend.utils.source_policy import no_data
+
 logger = logging.getLogger(__name__)
 
 # ── 警示門檻 ───────────────────────────────────────────────────────────────────
@@ -91,45 +93,8 @@ class CapitalFlowEngine:
         self._main_flow_days = 0   # 主線資金持續天數快取
 
     async def scan(self) -> FlowSnapshot:
-        """掃描今日資金流向"""
-        sector_flows = await self._calc_sector_flows()
-        futures_net  = await self._fetch_futures()
-        margin       = await self._fetch_margin()
-        chip_conc    = self._calc_chip_concentration(sector_flows)
-
-        top_inflow  = max(sector_flows, key=sector_flows.get) if sector_flows else "未知"
-        top_outflow = min(sector_flows, key=sector_flows.get) if sector_flows else "未知"
-
-        if sector_flows.get(top_inflow, 0) > 0:
-            self._main_flow_days = max(1, self._main_flow_days + 1)
-        else:
-            self._main_flow_days = min(-1, self._main_flow_days - 1)
-
-        rotation_warning = self._main_flow_days <= -OUTFLOW_ALERT_DAYS
-
-        if futures_net > 2000:
-            bb = "bull"
-        elif futures_net < -2000:
-            bb = "bear"
-        else:
-            bb = "neutral"
-
-        snap = FlowSnapshot(
-            date=datetime.now().strftime("%Y-%m-%d"),
-            top_inflow_sector=top_inflow,
-            top_outflow_sector=top_outflow,
-            foreign_futures_net=futures_net,
-            futures_bull_bear=bb,
-            chip_concentration=chip_conc,
-            margin_change=margin.get("margin_change", 0.0),
-            short_change=margin.get("short_change", 0.0),
-            sector_flows=sector_flows,
-            main_flow_days=self._main_flow_days,
-            rotation_warning=rotation_warning,
-        )
-
-        await self._save_snapshot(snap)
-        return snap
+        """法人、期貨與融資的來源都不能自動抓取，原本的數字是用漲跌幅推算的，所以停用。"""
+        no_data("資金流向")
 
     # ── 資料計算 ──────────────────────────────────────────────────────────────
 
@@ -154,11 +119,7 @@ class CapitalFlowEngine:
                         break
         except Exception as e:
             logger.warning("[CapitalFlow] screener error: %s", e)
-            # fallback: random mock
-            import random
-            rng = random.Random(42)
-            for k in flows:
-                flows[k] = rng.uniform(-50, 80)
+            no_data("資金流向")
 
         return {k: round(v, 2) for k, v in flows.items()}
 
@@ -249,25 +210,7 @@ class CapitalFlowEngine:
             logger.error("[CapitalFlow] push_warning failed: %s", e)
 
     def mock_snapshot(self) -> FlowSnapshot:
-        import random, json
-        rng = random.Random(42)
-        from quant.sector_rotation_engine import SECTOR_DEFINITIONS
-        flows = {s: round(rng.uniform(-50, 80), 2) for s in SECTOR_DEFINITIONS}
-        top_in  = max(flows, key=flows.get)
-        top_out = min(flows, key=flows.get)
-        return FlowSnapshot(
-            date=datetime.now().strftime("%Y-%m-%d"),
-            top_inflow_sector=top_in,
-            top_outflow_sector=top_out,
-            foreign_futures_net=rng.uniform(-5000, 8000),
-            futures_bull_bear=rng.choice(["bull", "bear", "neutral"]),
-            chip_concentration=rng.uniform(0.4, 0.8),
-            margin_change=rng.uniform(-0.02, 0.03),
-            short_change=rng.uniform(-0.01, 0.02),
-            sector_flows=flows,
-            main_flow_days=rng.randint(-4, 8),
-            rotation_warning=False,
-        )
+        no_data("資金流向")
 
 
 _engine: CapitalFlowEngine | None = None

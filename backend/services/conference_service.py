@@ -83,7 +83,7 @@ async def _fetch_mops_conf() -> list[dict]:
         return _parse_mops_html(r.text)
     except Exception as e:
         logger.debug(f"[conf] MOPS fetch failed: {e}")
-        return _fallback_sample_conferences()
+        return []
 
 
 def _parse_mops_html(html: str) -> list[dict]:
@@ -126,27 +126,9 @@ def _parse_mops_html(html: str) -> list[dict]:
     return confs
 
 
-def _fallback_sample_conferences() -> list[dict]:
-    """無法抓取時的示範資料"""
-    today = date.today()
-    samples = []
-    offsets = [2, 4, 7, 9, 12]
-    names = [
-        ("2330", "台積電"), ("2454", "聯發科"), ("2317", "鴻海"),
-        ("2412", "中華電"), ("2882", "國泰金"),
-    ]
-    for i, (code, name) in enumerate(names):
-        d = today + timedelta(days=offsets[i % len(offsets)])
-        samples.append({
-            "code": code, "name": name, "date": d,
-            "time": "14:00", "location": "台北國際會議中心",
-        })
-    return samples
-
-
 def format_conference_list(confs: list[dict]) -> str:
     if not confs:
-        return "📋 未來 2 週無法說會資料"
+        return "📋 法說會：公開資訊觀測站不自動抓取，請直接到官網查詢"
 
     today = date.today()
     lines = [

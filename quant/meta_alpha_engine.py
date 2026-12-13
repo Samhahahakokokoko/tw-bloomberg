@@ -285,11 +285,7 @@ class MetaAlphaEngine:
 
     @staticmethod
     def _mock_ic_series(alpha_name: str) -> list[float]:
-        import random
-        seed = sum(ord(c) for c in alpha_name) % 9999
-        rng  = random.Random(seed)
-        base = rng.uniform(0.02, 0.20)
-        return [max(-0.15, min(0.30, base + rng.gauss(0, 0.05))) for _ in range(28)]
+        return []          # 沒有紀錄就是沒有，不補亂數
 
 
 _engine: MetaAlphaEngine | None = None

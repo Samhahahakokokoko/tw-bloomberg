@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 from loguru import logger
 import asyncio
+from ..utils.source_policy import no_data, real_only
 
 _cache: dict = {}
 _cache_ts: dict = {}
@@ -14,7 +15,7 @@ async def get_quarterly_eps(code: str) -> dict:
     now = time.time()
     if code in _cache and now - _cache_ts.get(code, 0) < _TTL:
         return _cache[code]
-    result = await _fetch_eps(code)
+    result = await real_only(_fetch_eps(code), "季度 EPS")
     _cache[code] = result
     _cache_ts[code] = now
     return result
@@ -84,23 +85,7 @@ async def _fetch_yahoo_fins(code: str) -> list[dict]:
 
 
 def _fallback_quarters() -> list[dict]:
-    import random
-    base = random.uniform(3, 12)
-    rows = []
-    labels = ["2024Q1", "2024Q2", "2024Q3", "2024Q4"]
-    for lbl in labels:
-        eps  = round(base + random.uniform(-1.5, 1.5), 2)
-        est  = round(eps  + random.uniform(-0.5, 0.5), 2)
-        surp = round((eps - est) / abs(est) * 100, 1) if est else 0
-        rows.append({
-            "quarter": lbl, "revenue": round(random.uniform(500, 5000), 1),
-            "gross_margin": round(random.uniform(40, 60), 1),
-            "op_margin":    round(random.uniform(20, 40), 1),
-            "net_income":   round(random.uniform(50, 500), 1),
-            "eps": eps, "eps_est": est, "surprise": surp,
-        })
-        base = eps
-    return rows
+    no_data("季度 EPS")
 
 
 def _analyze_eps_trend(quarters: list[dict]) -> str:

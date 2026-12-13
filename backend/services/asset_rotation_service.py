@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 from loguru import logger
 import asyncio
+from ..utils.source_policy import no_data, some_real
 
 _cache: dict | None = None
 _cache_ts: float = 0.0
@@ -27,7 +28,7 @@ async def get_asset_rotation() -> dict:
     if _cache and now - _cache_ts < _TTL:
         return _cache
 
-    result = await _calc_rotation()
+    result = await some_real(_calc_rotation(), "資產輪動", "assets")
     _cache = result
     _cache_ts = now
     return result
@@ -97,14 +98,7 @@ async def _fetch_asset(name: str, cfg: dict) -> dict:
 
 
 def _fallback_asset(name: str, cfg: dict) -> dict:
-    import random
-    return {
-        "name": name, "icon": cfg["icon"], "type": cfg["type"],
-        "price": 0.0, "ret_1d": round(random.uniform(-1, 1), 2),
-        "ret_1m": round(random.uniform(-5, 5), 2),
-        "ret_3m": round(random.uniform(-10, 10), 2),
-        "trend": "無資料",
-    }
+    no_data("資產輪動")
 
 
 def _trend_label(closes: list[float]) -> str:

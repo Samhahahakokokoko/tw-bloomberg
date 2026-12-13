@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 from loguru import logger
 import asyncio
+from ..utils.source_policy import no_data, real_only
 
 _cache: dict = {}
 _cache_ts: dict = {}
@@ -15,7 +16,7 @@ async def get_dashboard() -> dict:
     now = time.time()
     if key in _cache and now - _cache_ts.get(key, 0) < _TTL:
         return _cache[key]
-    result = await _fetch_dashboard()
+    result = await real_only(_fetch_dashboard(), "市場儀表板")
     _cache[key] = result
     _cache_ts[key] = now
     return result
@@ -82,11 +83,7 @@ async def _get_market_breadth() -> dict:
 
 
 def _fallback_breadth() -> dict:
-    import random
-    up = random.randint(400, 800)
-    dn = random.randint(300, 700)
-    return {"up": up, "down": dn, "flat": random.randint(100, 300),
-            "limit_up": random.randint(5, 30), "limit_dn": random.randint(2, 15)}
+    no_data("市場儀表板")
 
 
 async def _get_futures_premium() -> dict:
@@ -125,9 +122,7 @@ async def _get_foreign_flow() -> dict:
                     "net_b": round(net / 1e8, 2)}
     except Exception as e:
         logger.debug(f"[dashboard] foreign: {e}")
-    import random
-    net = random.randint(-300, 300)
-    return {"buy": 0, "sell": 0, "net": net, "net_b": round(net / 1e2, 2)}
+    no_data("外資買賣超")
 
 
 async def _get_twii() -> dict:

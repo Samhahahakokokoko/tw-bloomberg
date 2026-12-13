@@ -591,8 +591,7 @@ def format_investor_calendar(meetings: list[dict]) -> str:
         return (
             "📅 法說會日曆（未來 30 天）\n"
             "─" * 22 + "\n"
-            "暫無法說會資料\n\n"
-            "資料來源：公開資訊觀測站"
+            "公開資訊觀測站不自動抓取，請直接到官網查詢"
         )
 
     lines = [
@@ -621,6 +620,8 @@ async def push_weekly_investor_meetings():
     from .morning_report import _push_to_users
 
     meetings = await get_investor_meetings(days=7)
+    if not meetings:
+        return                             # 沒有資料就不打擾訂閱者
     text = format_investor_calendar(meetings)
 
     async with AsyncSessionLocal() as db:

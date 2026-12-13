@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 from loguru import logger
 import asyncio
+from ..utils.source_policy import no_data, real_only
 
 _cache: dict = {}
 _cache_ts: dict = {}
@@ -15,7 +16,7 @@ async def get_institutional_detail() -> dict:
     now = time.time()
     if key in _cache and now - _cache_ts.get(key, 0) < _TTL:
         return _cache[key]
-    result = await _fetch_inst_detail()
+    result = await real_only(_fetch_inst_detail(), "三大法人明細")
     _cache[key] = result
     _cache_ts[key] = now
     return result
@@ -89,17 +90,7 @@ async def _get_foreign_detail() -> dict:
 
 
 def _fallback_foreign() -> dict:
-    import random
-    stocks = [("2330","台積電"),("2454","聯發科"),("2317","鴻海"),
-              ("2382","廣達"),("3711","日月光"),("6669","緯穎"),("2303","聯電")]
-    buy  = []
-    sell = []
-    for code, name in stocks[:4]:
-        buy.append({"code": code, "name": name, "net": random.randint(1000, 20000)})
-    for code, name in stocks[3:]:
-        sell.append({"code": code, "name": name, "net": -random.randint(500, 10000)})
-    return {"buy_top5": buy[:5], "sell_top5": sell[:5],
-            "total_net": sum(b["net"] for b in buy) + sum(s["net"] for s in sell)}
+    no_data("三大法人明細")
 
 
 async def _get_trust_detail() -> dict:
@@ -131,13 +122,7 @@ async def _get_trust_detail() -> dict:
 
 
 def _fallback_trust() -> dict:
-    import random
-    stocks = [("00878","國泰永續"),("2330","台積電"),("0050","元大50"),
-              ("2317","鴻海"),("2454","聯發科")]
-    buy  = [{"code": c, "name": n, "net": random.randint(500, 5000)} for c, n in stocks[:3]]
-    sell = [{"code": c, "name": n, "net": -random.randint(200, 3000)} for c, n in stocks[3:]]
-    return {"buy_top5": buy, "sell_top5": sell,
-            "total_net": sum(b["net"] for b in buy) + sum(s["net"] for s in sell)}
+    no_data("三大法人明細")
 
 
 async def _get_dealer_summary() -> dict:
@@ -158,9 +143,7 @@ async def _get_dealer_summary() -> dict:
         return {"total_net": total_net, "direction": "買超" if total_net > 0 else "賣超"}
     except Exception as e:
         logger.debug(f"[inst_detail] dealer: {e}")
-        import random
-        net = random.randint(-10000, 10000)
-        return {"total_net": net, "direction": "買超" if net > 0 else "賣超"}
+        no_data("自營商買賣超")
 
 
 def _gen_verdict(foreign: dict, trust: dict, dealer: dict) -> str:

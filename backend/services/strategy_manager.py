@@ -212,20 +212,8 @@ async def get_strategy_performance(
     except Exception as e:
         logger.debug("[strategy_mgr] perf query failed: %s", e)
 
-    # Mock fallback（無歷史資料時）
-    import hashlib
-    seed = int(hashlib.md5(strategy.encode()).hexdigest()[:8], 16)
-    import random; rng = random.Random(seed)
-    return {
-        "strategy":   strategy,
-        "n":          rng.randint(10, 50),
-        "win_rate":   round(rng.uniform(45, 68), 1),
-        "avg_return": round(rng.uniform(-0.5, 3.5), 2),
-        "max_return": round(rng.uniform(3.0, 12.0), 2),
-        "min_return": round(rng.uniform(-8.0, -1.0), 2),
-        "days":       days,
-        "mock":       True,
-    }
+    from ..utils.source_policy import no_data
+    no_data("這個策略的歷史績效")
 
 
 # ── LINE Flex Message 生成 ────────────────────────────────────────────────────

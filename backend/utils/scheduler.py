@@ -877,8 +877,10 @@ async def _run_judgement_catch_up():
 
 
 async def _run_judgement_scan():
+    from ..services.ai_council import run_daily
     from ..services.daily_judgement import morning_scan_job
     await morning_scan_job()
+    await run_daily()
 
 
 async def _push_diary_report():

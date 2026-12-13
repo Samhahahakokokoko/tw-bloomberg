@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 from loguru import logger
 import asyncio
+from ..utils.source_policy import no_data, real_only
 
 _cache: dict = {}
 _cache_ts: dict = {}
@@ -15,7 +16,7 @@ async def get_scorecard2(code: str) -> dict:
     now = time.time()
     if key in _cache and now - _cache_ts.get(key, 0) < _TTL:
         return _cache[key]
-    result = await _fetch_scorecard2(key)
+    result = await real_only(_fetch_scorecard2(key), "個股評分卡")
     _cache[key] = result
     _cache_ts[key] = now
     return result
@@ -112,7 +113,7 @@ async def _get_price_data(code: str) -> dict:
 
 
 async def _get_fundamental(code: str) -> dict:
-    import httpx, random
+    import httpx
     url = f"https://query1.finance.yahoo.com/v10/finance/quoteSummary/{code}.TW"
     try:
         async with httpx.AsyncClient(timeout=12) as c:
@@ -131,20 +132,7 @@ async def _get_fundamental(code: str) -> dict:
                 "roe": round(roe_val, 1), "revenue_growth": round(rev_g, 1),
                 "pe_ratio": round(float(pe), 1)}
     except Exception as e:
-        # Fallback for common stocks
-        defaults = {
-            "2330": {"eps_growth": 25.0, "gross_margin": 53.0, "roe": 28.0, "revenue_growth": 15.0, "pe_ratio": 22.0},
-            "2454": {"eps_growth": 18.0, "gross_margin": 48.0, "roe": 22.0, "revenue_growth": 12.0, "pe_ratio": 18.0},
-            "2317": {"eps_growth": 10.0, "gross_margin": 6.5,  "roe": 12.0, "revenue_growth": 8.0,  "pe_ratio": 12.0},
-            "2382": {"eps_growth": 30.0, "gross_margin": 8.0,  "roe": 18.0, "revenue_growth": 25.0, "pe_ratio": 20.0},
-        }
-        return defaults.get(code, {
-            "eps_growth": random.uniform(5, 20),
-            "gross_margin": random.uniform(15, 45),
-            "roe": random.uniform(8, 20),
-            "revenue_growth": random.uniform(3, 15),
-            "pe_ratio": random.uniform(12, 25),
-        })
+        no_data("基本面資料")
 
 
 async def _get_news_sentiment(code: str) -> dict:

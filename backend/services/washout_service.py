@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 from loguru import logger
 import asyncio
+from ..utils.source_policy import no_data, real_only
 
 _cache: dict = {}
 _cache_ts: dict = {}
@@ -15,7 +16,7 @@ async def get_washout_analysis(code: str) -> dict:
     now = time.time()
     if key in _cache and now - _cache_ts.get(key, 0) < _TTL:
         return _cache[key]
-    result = await _fetch_washout(key)
+    result = await real_only(_fetch_washout(key), "洗盤分析")
     _cache[key] = result
     _cache_ts[key] = now
     return result
@@ -72,11 +73,6 @@ async def _get_price_history(code: str) -> list:
     except Exception as e:
         logger.debug(f"[washout] hist {code}: {e}")
         return []
-        vol  = int(random.uniform(5000, 50000))
-        bars.append({"close": close, "open": base, "high": close + 1,
-                     "low": close - 1, "volume": vol, "ts": now + i * 86400})
-        base = close
-    return bars
 
 
 async def _get_margin_data(code: str) -> dict:

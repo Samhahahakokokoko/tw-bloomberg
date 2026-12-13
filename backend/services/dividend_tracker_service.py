@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 from loguru import logger
 import asyncio
+from ..utils.source_policy import no_data, real_only
 
 _cache: dict = {}
 _cache_ts: dict = {}
@@ -21,7 +22,7 @@ async def get_dividend_tracker(uid: str = "") -> dict:
     now = time.time()
     if key in _cache and now - _cache_ts.get(key, 0) < _TTL:
         return _cache[key]
-    result = await _fetch_dividend_tracker(uid)
+    result = await real_only(_fetch_dividend_tracker(uid), "除權息清單")
     _cache[key] = result
     _cache_ts[key] = now
     return result
@@ -89,20 +90,7 @@ async def _get_upcoming_dividends() -> list:
 
 
 def _fallback_dividends() -> list:
-    import datetime, random
-    today = datetime.date.today()
-    stocks = [("2330", "台積電", 3.5), ("2882", "國泰金", 2.8),
-              ("0056",  "元大高股息", 6.5), ("00878", "國泰永續高股息", 7.2)]
-    result = []
-    for i, (code, name, yld) in enumerate(stocks):
-        ex = (today + datetime.timedelta(days=5 + i * 7)).isoformat()
-        result.append({
-            "stock_code": code, "stock_name": name,
-            "ex_dividend_date": ex,
-            "cash_dividend": round(yld * random.uniform(0.8, 1.2), 2),
-            "yield_pct": yld,
-        })
-    return result
+    no_data("除權息清單")
 
 
 async def _get_watchlist(uid: str) -> list:

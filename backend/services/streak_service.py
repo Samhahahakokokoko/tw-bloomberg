@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 import asyncio
-import random
 import time
 from loguru import logger
+from ..utils.source_policy import no_data, real_only
 
 _cache: dict = {}
 _cache_ts: dict = {}
@@ -16,7 +16,7 @@ async def get_streak(code: str) -> dict:
     now = time.time()
     if key in _cache and now - _cache_ts.get(key, 0) < _TTL:
         return _cache[key]
-    result = await _fetch_streak(code)
+    result = await real_only(_fetch_streak(code), "法人連續買賣")
     _cache[key] = result
     _cache_ts[key] = now
     return result
@@ -150,25 +150,7 @@ def _find_past_streaks(directions: list[str], closes: list[float], min_len: int 
 
 
 def _mock_streak(code: str) -> dict:
-    """Generate plausible fallback mock data."""
-    rng = random.Random(hash(code) % 2**31)
-    foreign_dir = rng.choice(["buy", "sell"])
-    foreign_days = rng.randint(3, 7)
-    trust_dir = rng.choice(["buy", "sell"])
-    trust_days = rng.randint(2, 6)
-    hist_ret = round(rng.uniform(-1.5, 3.5), 2)
-    return {
-        "code": code,
-        "foreign_direction": foreign_dir,
-        "foreign_streak": foreign_days,
-        "trust_direction": trust_dir,
-        "trust_streak": trust_days,
-        "hist_avg_ret5": hist_ret,
-        "hist_streak_count": rng.randint(2, 6),
-        "price_change_3d": round(rng.uniform(-2, 3), 2),
-        "data_source": "mock",
-        "error": None,
-    }
+    no_data("法人連續買賣")
 
 
 async def _fetch_streak(code: str) -> dict:

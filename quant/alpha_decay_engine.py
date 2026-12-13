@@ -426,27 +426,7 @@ class AlphaDecayEngine:
 
     @staticmethod
     def _mock_health_list() -> list[AlphaHealth]:
-        import random
-        rng = random.Random(42)
-        names = ["momentum_alpha", "value_alpha", "chip_alpha",
-                 "breakout_alpha", "reversal_alpha"]
-        statuses = [STATUS_ACTIVE, STATUS_DEGRADING, STATUS_ACTIVE,
-                    STATUS_DEAD, STATUS_RECOVERING]
-        results = []
-        for n, s in zip(names, statuses):
-            ic = rng.uniform(-0.05, 0.25) if s != STATUS_DEAD else rng.uniform(-0.10, 0.0)
-            results.append(AlphaHealth(
-                name=n, status=s,
-                ic_current=ic, ic_30d_mean=ic * 0.9,
-                ic_trend=rng.uniform(-0.002, 0.002),
-                win_rate=rng.uniform(0.4, 0.7),
-                win_rate_hist=rng.uniform(0.45, 0.6),
-                sharpe=rng.uniform(-0.5, 2.0),
-                half_life=rng.uniform(10, 999) if s != STATUS_DEAD else 2.0,
-                degrading_days=rng.randint(0, 8),
-                weight=0.0 if s == STATUS_DEAD else rng.uniform(0.5, 1.5),
-            ))
-        return results
+        return []          # 沒有紀錄就是沒有，不補亂數
 
 
 _engine: AlphaDecayEngine | None = None
