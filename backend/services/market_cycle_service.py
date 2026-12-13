@@ -24,6 +24,7 @@ async def get_market_cycle() -> dict:
 
 
 async def _analyze_cycle() -> dict:
+    from ..utils.source_policy import no_data
     import asyncio
     from .twse_service import fetch_kline, fetch_market_overview
     from .market_sentiment import get_sentiment_score
@@ -41,6 +42,9 @@ async def _analyze_cycle() -> dict:
 
     closes  = [float(k.get("close", 0) or 0) for k in kline if k.get("close")]
     volumes = [float(k.get("volume", 0) or 0) for k in kline if k.get("volume")]
+
+    if len(closes) < 60 or sentiment.get("score") is None:
+        raise no_data("市場週期（指數 K 線和市場情緒都要有）")      # 不拿預設 50 分判斷
 
     tech  = _technical_score(closes, volumes)
     money = _money_flow_score(overview)

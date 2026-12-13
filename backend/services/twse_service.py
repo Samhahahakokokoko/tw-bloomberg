@@ -89,7 +89,9 @@ async def _daily_rows(market: str) -> list:
             except Exception as e:
                 logger.error(f"[quote] {market}: {type(e).__name__}: {e}")
                 rows = []
-            _rows_cache[market] = (time.monotonic() + (300 if rows else 60), rows)
+            from .report_screener import _iso_day, is_today
+            today = any(is_today(_iso_day(r.get("Date"))) for r in rows[:5])
+            _rows_cache[market] = (time.monotonic() + (300 if today else 30 if rows else 60), rows)      # 還是前一天的表：半分鐘後就再看一次，今天的收盤一公布就換上
         return rows
 
 

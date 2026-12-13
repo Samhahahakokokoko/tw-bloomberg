@@ -22,6 +22,7 @@ async def get_market_psychology() -> dict:
 
 
 async def _analyze_psychology() -> dict:
+    from ..utils.source_policy import no_data
     import asyncio
     vix_task      = _safe_vix()
     overview_task = _safe_overview()
@@ -34,6 +35,9 @@ async def _analyze_psychology() -> dict:
     overview  = overview  if isinstance(overview, dict)  else {}
     sentiment = sentiment if isinstance(sentiment, dict) else {}
 
+    has_vix = bool((vix.get("us_vix") or {}).get("value") or vix.get("value"))
+    if has_vix + bool(overview.get("total_stocks")) + (sentiment.get("score") is not None) < 2:
+        raise no_data("市場心理（波動率、漲跌家數、情緒至少要有兩項）")      # 不拿預設值湊分數
     fear_greed  = _calc_fear_greed(vix, overview, sentiment)
     chase_ratio = _calc_chase_ratio(overview)
     retail_sent = _calc_retail_sentiment(overview, sentiment)

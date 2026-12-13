@@ -51,8 +51,9 @@ async def get_personal_performance(uid: str) -> dict:
         total_cost += cost
         total_mv   += mv
 
-    unrealized_pnl = total_mv - total_cost
-    unrealized_pct = unrealized_pnl / total_cost * 100 if total_cost > 0 else 0.0
+    known = not holdings or missing < len(holdings)      # 一檔股價都沒有，就不給市值和損益
+    unrealized_pnl = total_mv - total_cost if known else None
+    unrealized_pct = (unrealized_pnl / total_cost * 100 if total_cost > 0 else 0.0) if known else None
 
     # 已實現損益統計（從交易記錄）
     realized = _calc_realized(trades)
@@ -76,8 +77,8 @@ async def get_personal_performance(uid: str) -> dict:
         "uid":            uid,
         "holdings_count": len(holdings),
         "missing":        missing,
-        "total_cost":     total_cost,
-        "total_mv":       total_mv,
+        "total_cost":     total_cost if known else None,
+        "total_mv":       total_mv if known else None,
         "unrealized_pnl": unrealized_pnl,
         "unrealized_pct": unrealized_pct,
         "realized_pnl":   realized.get("total", 0),
@@ -198,9 +199,8 @@ def format_performance_report(data: dict) -> str:
         "",
         "【持倉概況】",
         f"  持股：{data['holdings_count']} 支" + (f"（{data['missing']} 支查不到股價，以下不計入）" if data.get("missing") else ""),
-        f"  總成本：{data['total_cost']:,.0f} 元",
-        f"  現值：{data['total_mv']:,.0f} 元",
-        f"  未實現損益：{pnl_str(data['unrealized_pnl'])}（{pct_str(data['unrealized_pct'])}）",
+        *([f"  總成本：{data['total_cost']:,.0f} 元", f"  現值：{data['total_mv']:,.0f} 元",
+           f"  未實現損益：{pnl_str(data['unrealized_pnl'])}（{pct_str(data['unrealized_pct'])}）"] if data["total_mv"] is not None else ["  市值與未實現損益：沒有資料"]),
         f"  已實現損益：{pnl_str(data['realized_pnl'])}",
         "",
         "【報酬率比較】",

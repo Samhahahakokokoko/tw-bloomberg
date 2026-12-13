@@ -35,6 +35,10 @@ async def _build_suggestion(uid: str) -> dict:
     sectors   = sectors   if isinstance(sectors, list)   else []
     watchlist = watchlist if isinstance(watchlist, list) else []
 
+    if not cycle or not psych:
+        from ..utils.source_policy import no_data
+        raise no_data("組合建議需要的市場週期與情緒")
+
     cash_ratio  = _calc_cash_ratio(cycle, psych)
     allocation  = _build_allocation(cycle, sectors, watchlist, cash_ratio)
     strategy    = _select_strategy(cycle, psych)

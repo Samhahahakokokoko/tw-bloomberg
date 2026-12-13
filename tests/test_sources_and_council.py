@@ -224,7 +224,7 @@ def test_impossible_timestamps_are_rejected():
 def test_conclusions_may_not_carry_figures():
     for ok in ("萬一跌破就停手", "千萬不要追高", "大陸與零售數據一致轉弱，參考第四季財報", "三大法人若一起賣，先退一步", "先等指數站回 20 日線", "觀察 3 天", "外資態度一致"):
         assert ac.no_figures(ok), ok
-    for bad in ("外資賣超 80 億", "外資賣超八十億", "跌破 39,424", "跌五成", "上漲 3%", "看１２３", "預估上漲三個百分點", "300月營收", "上看壹萬點", "看三百", "翻倍", "上看萬八", "挑戰千二", "守住萬一", "目標十七", "看二零二五", "上看一一", "上看①", "目標Ⅷ", "十分之一機會", "看參萬", "萬一點", "目標 500日高", "萬一 點", "每股 30日圓", "每股 30 日 圓", "每股 30 日 圆", "每股 30 日 円"):
+    for bad in ("外資賣超 80 億", "外資賣超八十億", "跌破 39,424", "跌五成", "上漲 3%", "看１２３", "預估上漲三個百分點", "300月營收", "上看壹萬點", "看三百", "翻倍", "上看萬八", "挑戰千二", "守住萬一", "目標十七", "看二零二五", "上看一一", "上看①", "目標Ⅷ", "十分之一機會", "看參萬", "萬一點", "目標 500日高", "萬一 點", "每股 30日圓", "每股 30 日 圓", "每股 30 日 圆", "每股 30 日 円", "目標價 30 日¥", "預估漲幅半成", "漲幾成", "股價腰斬"):
         assert not ac.no_figures(bad), bad
 
 
@@ -613,7 +613,9 @@ def test_an_overlong_release_is_skipped_not_cut(store, monkeypatch):
 
     async def a():
         async with real(transport=httpx.MockTransport(lambda r: httpx.Response(200, text=xml if "rss" in str(r.url) else page))) as c:
-            return await ac._press(c, datetime(2026, 12, 13))
+            out = []
+            await ac._press(c, datetime(2026, 12, 13), out)
+            return out
     page = f"<section class='cp'>{body}</section>"
     assert go(a()) == []
     page = "<p>" + "找不到內文區塊" * 50 + "</p>"
@@ -1060,3 +1062,46 @@ def test_announcements_do_not_wait_for_prices(monkeypatch):
         async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=[row] if "_L" in str(r.url) else []))) as c:
             return await ac._announcements(c, datetime(2026, 12, 13))
     assert len(go(run())) == 1
+
+
+def test_stalled_press_pages_keep_the_announcements(monkeypatch):
+    async def press(c, since, out):
+        out.append(("央行", "已讀到的"))
+        await asyncio.sleep(30)
+
+    async def notes(c, since): return [("重大訊息", "全文")]
+    for k, v in (("_press", press), ("_announcements", notes), ("FETCH_TIME", 0.05)):
+        monkeypatch.setattr(ac, k, v)
+    assert [t for t, _ in go(ac._news_rows())] == ["央行", "重大訊息"]
+
+
+def test_mood_cycle_and_suggestion_refuse_without_inputs(monkeypatch):
+    from backend.services import market_cycle_service as mc, portfolio_suggest_service as pg, psychology_service as ps
+
+    async def none(*a): return {}
+    for m, names in ((mc, ("_safe_kline", "_safe_overview", "_safe_sentiment")), (ps, ("_safe_vix", "_safe_overview", "_safe_sentiment")), (pg, ("_safe_cycle", "_safe_psychology", "_safe_sector", "_safe_watchlist"))):
+        for n in names:
+            monkeypatch.setattr(m, n, none)
+    for f in (mc._analyze_cycle(), ps._analyze_psychology(), pg._build_suggestion("u")):
+        with pytest.raises(sp.NoRealData):
+            go(f)
+
+
+def test_yesterdays_table_is_rechecked_soon(monkeypatch):
+    from backend.services import twse_service as tw
+    import time
+    roc = lambda d: f"{d.year - 1911}{d:%m%d}"
+
+    for day, low, high in ((datetime.now() - timedelta(days=3), 20, 31), (datetime.now(), 200, 301)):
+        async def rows(): return [{"Code": "2330", "ClosingPrice": "1", "Date": roc(day)}]
+        monkeypatch.setattr(tw, "_rows_cache", {})
+        monkeypatch.setattr(tw, "_raw_twse_daily_all", rows)
+        go(tw._daily_rows("twse"))
+        assert low < tw._rows_cache["twse"][0] - time.monotonic() < high
+
+
+def test_performance_report_without_any_price_shows_no_zero():
+    from backend.services import personal_performance_service as pp
+    d = dict(holdings_count=1, missing=1, total_cost=None, total_mv=None, unrealized_pnl=None, unrealized_pct=None, realized_pnl=0, month_ret=None, quarter_ret=None, year_ret=None, benchmark_ret=None, best_trade=None, worst_trade=None, win_rate=None, total_trades=0)
+    t = pp.format_performance_report(d)
+    assert "沒有資料" in t and "現值" not in t

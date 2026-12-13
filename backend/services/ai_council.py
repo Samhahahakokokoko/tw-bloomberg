@@ -28,6 +28,7 @@ GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.6-flash")     # 有免費額�
 CLAUDE_MODEL = os.getenv("COUNCIL_CLAUDE_MODEL", "claude-opus-5-5")
 CHUNK, MAX_VIDEO, MAX_DAY = 3600, 2 * 3600, 5 * 3600             # 秒；免費額度一天 8 小時
 MAX_CALLS, MAX_VIDEOS, MAX_NEWS = 18, 5, 12
+FETCH_TIME = 60      # 官方全文最多抓一分鐘，剩下的時間留給 AI 讀
 NEWS_TIME = 180                                                  # 秒
 DEBATE_TIME = timedelta(minutes=12)                               # 留給新聞與討論的時間
 PAUSE = 62                                                       # 免費額度以分鐘計算
@@ -98,8 +99,10 @@ _WORDS = re.compile(r"(?<![一-鿿])萬一(?!\s*[點点元圓圆圎円塊块])|�
 
 def no_figures(line: str) -> bool:
     """結論不准帶數字（20 日線這種期間可以）。數字可能被 AI 編造或張冠李戴，真實數據由程式列在別段。"""
+    if any(unicodedata.category(ch) == "Sc" or ch in "%％‰" for ch in line):      # 有貨幣或百分比符號就是數字
+        return False
     s = _WORDS.sub("", _PERIOD.sub("", line))
-    return not (any(unicodedata.numeric(ch, None) is not None or ch in "兩○" for ch in s) or re.search(r"百分|翻倍", s))
+    return not (any(unicodedata.numeric(ch, None) is not None or ch in "兩○" for ch in s) or re.search(r"百分|[翻加]倍|半[成倍折]|[數幾]成|腰斬|對半", s))
 
 
 # ── 呼叫 AI ───────────────────────────────────────────────────────────────────
@@ -310,10 +313,9 @@ async def _announcements(c: httpx.AsyncClient, since: datetime) -> list[tuple[st
     return [(t, x) for _, t, x in sorted(rows, key=worth, reverse=True)[:MAX_NEWS]]
 
 
-async def _press(c: httpx.AsyncClient, since: datetime) -> list[tuple[str, str]]:
-    """央行與聯準會新聞稿全文。RSS 只拿連結，內文一律開官網那一頁；找不到內文區塊就不讀。"""
+async def _press(c: httpx.AsyncClient, since: datetime, out: list[tuple[str, str]]) -> None:
+    """央行與聯準會新聞稿全文，讀到一篇放一篇（逾時也留得住）。RSS 只拿連結，內文一律開官網那一頁；找不到內文區塊就不讀。"""
     import feedparser
-    out = []
     for who, feed, host, pick in (("中央銀行", "https://www.cbc.gov.tw/tw/rss-302-1.xml", "https://www.cbc.gov.tw/tw/cp-302-", "section.cp"),
                                   ("聯準會", "https://www.federalreserve.gov/feeds/press_monetary.xml", "https://www.federalreserve.gov/newsevents/", "#article")):
         try:
@@ -332,15 +334,16 @@ async def _press(c: httpx.AsyncClient, since: datetime) -> list[tuple[str, str]]
                     out.append((f"{who}：{e.get('title', '')[:80]}", text))
         except Exception as e:
             logger.warning(f"[council] press {who}: {type(e).__name__}")
-    return out[:4]
 
 
 async def _news_rows() -> list[tuple[str, str]]:
     now = _now().replace(tzinfo=None)
     since = now - timedelta(hours=66 if now.weekday() == 0 else 18)
     async with httpx.AsyncClient(timeout=30, follow_redirects=False) as direct:      # 不跟轉址，內容只會來自上面寫死的官方網址
-        press, notes = await asyncio.gather(_press(direct, since), _announcements(direct, since))
-    return press + notes
+        press: list[tuple[str, str]] = []
+        _, notes = await asyncio.gather(asyncio.wait_for(_press(direct, since, press), FETCH_TIME),
+                                        asyncio.wait_for(_announcements(direct, since), FETCH_TIME), return_exceptions=True)
+    return press[:4] + (notes if isinstance(notes, list) else [])
 
 
 # ── 討論 ──────────────────────────────────────────────────────────────────────
