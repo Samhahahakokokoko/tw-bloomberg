@@ -1746,18 +1746,7 @@ async def _cmd_market_card(uid) -> list:
     if not ov:
         return [_text("❌ 無法取得大盤資訊", _home_qr())]
 
-    # 法人資料（可選，失敗不影響主卡片）
-    inst = {}
-    try:
-        d = await fetch_institutional("2330")
-        if d:
-            inst = {
-                "foreign_net": d.get("foreign_net", 0),
-                "trust_net":   d.get("investment_trust_net", 0),
-                "dealer_net":  d.get("dealer_net", 0),
-            }
-    except Exception as e:
-        pass
+    inst = {}      # 全市場法人合計沒有可用來源；以前拿台積電一檔冒充，已拿掉
 
     # 族群熱度 Top3（可選）
     sectors = []
@@ -2744,6 +2733,8 @@ async def _cmd_morning() -> list:
     )
     try:
         ov   = await fetch_market_overview()
+        if not ov:      # 卡片最上面是大盤指數，沒有就改發文字版
+            return [_text(report, morning_qr)]
         card = flex_morning_report(report, ov)
         return [_flex("台股早報", card, morning_qr)]
     except Exception as e:
@@ -2981,7 +2972,7 @@ async def _cmd_ai_stock(stock_code: str) -> list:
         alerts   = await check_realtime_alerts(stock_code)
         text     = analysis
         if alerts:
-            text += "\n\n⚡ 今日訊號（報價約延遲 20 分鐘）\n" + "\n".join(alerts)
+            text += "\n\n⚡ 訊號（量價是今天的，約延遲 20 分鐘；外資看括號裡的日期）\n" + "\n".join(alerts)
         return [_text(text[:5000], qr_items(
             (f"📊 報價 {stock_code}", f"/quote {stock_code}"),
             (f"⭐ 自選 {stock_code}", f"/watch {stock_code}"),

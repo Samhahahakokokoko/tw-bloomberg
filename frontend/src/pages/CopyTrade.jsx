@@ -198,17 +198,17 @@ export default function CopyTrade() {
           <div className="flex items-center justify-between mb-3">
             <div className="text-terminal-muted text-xs">{viewData.description}</div>
             <div className="text-right">
-              <div className="text-terminal-muted text-xs">總市值</div>
-              <div className="text-terminal-text font-bold">{viewData.total_mv?.toLocaleString()}</div>
+              <div className="text-terminal-muted text-xs">{viewData.missing ? `總市值（${viewData.missing} 檔查無股價，未計入）` : "總市值"}</div>
+              <div className="text-terminal-text font-bold">{viewData.total_mv?.toLocaleString() ?? "沒有資料"}</div>
               <div className={`text-sm font-bold ${viewData.total_pnl_pct >= 0 ? "text-terminal-green" : "text-terminal-red"}`}>
-                {viewData.total_pnl_pct >= 0 ? "+" : ""}{viewData.total_pnl_pct}%
+                {viewData.total_pnl_pct == null ? "" : `${viewData.total_pnl_pct >= 0 ? "+" : ""}${viewData.total_pnl_pct}%`}
               </div>
             </div>
           </div>
           <table className="w-full text-xs">
             <thead>
               <tr className="text-terminal-muted border-b border-terminal-border">
-                {["代碼", "名稱", "股數", "成本", "現價", "損益%"].map(h => (
+                {["代碼", "名稱", "股數", "成本", "最近收盤", "損益%"].map(h => (
                   <th key={h} className="text-left py-1.5 pr-3">{h}</th>
                 ))}
               </tr>
@@ -220,9 +220,9 @@ export default function CopyTrade() {
                   <td className="py-1.5 pr-3">{h.stock_name}</td>
                   <td className="py-1.5 pr-3">{h.shares?.toLocaleString()}</td>
                   <td className="py-1.5 pr-3">{h.cost_price}</td>
-                  <td className="py-1.5 pr-3">{h.current_price}</td>
+                  <td className="py-1.5 pr-3">{h.current_price ?? "—"}</td>
                   <td className={`py-1.5 pr-3 font-bold ${h.pnl_pct >= 0 ? "text-terminal-green" : "text-terminal-red"}`}>
-                    {h.pnl_pct >= 0 ? "+" : ""}{h.pnl_pct}%
+                    {h.pnl_pct == null ? "—" : `${h.pnl_pct >= 0 ? "+" : ""}${h.pnl_pct}%`}
                   </td>
                 </tr>
               ))}

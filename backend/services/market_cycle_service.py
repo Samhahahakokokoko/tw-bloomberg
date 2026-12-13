@@ -47,7 +47,8 @@ async def _analyze_cycle() -> dict:
     sent  = _sentiment_score(sentiment)
 
     # 加權綜合 → 週期判斷
-    composite = tech["score"] * 0.40 + money["score"] * 0.35 + sent["score"] * 0.25
+    parts = [(tech["score"], 0.40), (sent["score"], 0.25)] + ([(money["score"], 0.35)] if money["score"] is not None else [])
+    composite = sum(v * w for v, w in parts) / sum(w for _, w in parts)      # 沒有的資料不當成 50 分
     phase     = _determine_phase(composite, tech, money, sent)
     strategy  = _suggest_strategy(phase)
 
@@ -158,6 +159,9 @@ def _money_flow_score(overview: dict) -> dict:
     def sf(v):
         try: return float(str(v).replace(",", ""))
         except (ValueError, TypeError): return 0.0
+
+    if overview.get("foreign_net") is None:
+        return {"score": None, "signals": ["沒有全市場法人資料，這一項不計分"], "foreign_net": None, "trust_net": None}
 
     score = 50.0
     signals = []
@@ -316,7 +320,7 @@ def format_cycle_report(data: dict) -> str:
     lines += [
         "",
         "【資金面】",
-        f"  評分：{data['money']['score']:.0f}/100",
+        *([f"  評分：{data['money']['score']:.0f}/100"] if data["money"]["score"] is not None else []),
     ]
     for s in data["money"]["signals"][:3]:
         lines.append(f"  • {s}")

@@ -50,7 +50,7 @@ async def _analyze_psychology() -> dict:
 
 def _calc_fear_greed(vix: dict, overview: dict, sentiment: dict) -> dict:
     score = 50.0
-    vix_val = float(vix.get("us_vix", {}).get("value", 0) if "us_vix" in vix else vix.get("value", 18))
+    vix_val = float((vix.get("us_vix") or {}).get("value") or vix.get("value") or 18)      # 18 = 不加不減
     if vix_val > 30:   score -= 20
     elif vix_val > 20: score -= 10
     elif vix_val < 15: score += 10
@@ -79,30 +79,19 @@ def _fear_greed_label(score: float) -> str:
 
 
 def _calc_chase_ratio(overview: dict) -> dict:
-    turnover = float(overview.get("turnover_rate", 1.0) or 1.0)
-    limit_up_cnt = int(overview.get("limit_up_count", 0) or 0)
-    total_stocks = int(overview.get("total_stocks", 1700) or 1700)
+    if not overview.get("total_stocks"):
+        return {"ratio": None, "limit_up": None, "level": "沒有漲停家數資料"}
+    limit_up_cnt, total_stocks = overview["limit_up_count"], overview["total_stocks"]
     ratio = round(limit_up_cnt / total_stocks * 100, 2)
     if ratio > 5:      level = "追高氛圍濃厚（漲停板多）"
     elif ratio > 2:    level = "略有追高"
-    elif turnover > 2: level = "換手率高但漲停不多（普漲）"
-    else:              level = "追高比例低，市場謹慎"
+    else:              level = "漲停股不多"
     return {"ratio": ratio, "limit_up": limit_up_cnt, "level": level}
 
 
 def _calc_retail_sentiment(overview: dict, sentiment: dict) -> dict:
-    margin = float(overview.get("margin_balance", 0) or 0)
-    short_cover = float(overview.get("short_cover_ratio", 0) or 0)
-    news_pos = float(sentiment.get("positive_ratio", 0.5) or 0.5)
-
-    score = 50.0
-    if margin > 5000:  score += 10
-    elif margin < -2000: score -= 10
-    if news_pos > 0.6: score += 10
-    elif news_pos < 0.4: score -= 10
-    score = min(100, max(0, score))
-    label = "散戶偏多" if score >= 60 else ("散戶偏空" if score <= 40 else "散戶中性")
-    return {"score": round(score, 1), "label": label, "news_positive": round(news_pos * 100, 1)}
+    # 融資餘額和新聞正面比都沒有可用來源，以前固定顯示 50 分
+    return {"score": None, "label": "散戶情緒沒有資料", "news_positive": None}
 
 
 def _build_advice(fear_greed: dict, chase: dict, retail: dict) -> str:
@@ -120,7 +109,7 @@ def _build_advice(fear_greed: dict, chase: dict, retail: dict) -> str:
     elif fg_score >= 30:
         action = "恐懼情緒偏高，優質股逢低可分批建倉"
     else:
-        action = "市場極度恐懼，歷史顯示為中長期買點，可逢低積極布局"
+        action = "市場極度恐懼，波動通常很大，不代表已經跌完；先顧好停損和部位大小"
 
     return f"貪婪恐懼指數 {fg_score:.0f}（{fg_label}），{cr_level}，{rt_label}。{action}。"
 
@@ -135,7 +124,14 @@ async def _safe_vix() -> dict:
 async def _safe_overview() -> dict:
     try:
         from .twse_service import fetch_market_overview
-        return await fetch_market_overview() or {}
+        from .report_screener import _fetch_rt_cache
+        ov = dict(await fetch_market_overview() or {})
+        moves = [p["change_pct"] for c, p in (await _fetch_rt_cache()).get("prices", {}).items()
+                 if len(c) == 4 and c.isdigit() and c[0] != "0" and p.get("change_pct") is not None]      # 只算普通股，權證和 ETF 不算
+        if moves:
+            up, down = sum(m > 0 for m in moves), sum(m < 0 for m in moves)
+            ov.update(advance_decline=up / max(down, 1), limit_up_count=sum(m >= 9.5 for m in moves), total_stocks=len(moves))
+        return ov
     except Exception as e:
         return {}
 
@@ -164,22 +160,21 @@ def format_psychology_report(data: dict) -> str:
         f"貪婪/恐懼指數：{_gauge(fg_s)}",
         f"情緒狀態：  【{fg.get('label','')}】",
         "",
-        f"追高比例：   {chase.get('ratio', 0):.2f}%（漲停 {chase.get('limit_up', 0)} 支）",
+        *([f"漲停比例：   {chase['ratio']:.2f}%（約 {chase['limit_up']} 支）"] if chase.get("ratio") is not None else []),
         f"追高氛圍：  {chase.get('level','')}",
         "",
-        f"散戶情緒：  {ret.get('label','')}（{ret.get('score',50):.0f}/100）",
-        f"新聞正面比：{ret.get('news_positive', 50):.0f}%",
+        ret.get("label", ""),
         "",
         "─" * 32,
         "📊 指數說明",
-        "0-20: 極度恐懼（潛在買點）",
+        "0-20: 極度恐懼（波動大，不代表見底）",
         "20-40: 恐懼",
         "40-60: 中性",
         "60-80: 貪婪",
         "80-100: 極度貪婪（注意風險）",
         "",
         "─" * 32,
-        "🤖 AI 操作建議",
+        "📋 怎麼解讀（固定規則，不是 AI）",
         advice,
         "", f"更新：{ts}",
     ]

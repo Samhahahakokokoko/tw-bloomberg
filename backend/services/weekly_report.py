@@ -22,17 +22,21 @@ async def generate_weekly_report() -> str:
     async def _safe_price(h):
         try:
             q = await fetch_realtime_quote(h.stock_code)
-            return h.stock_code, float(q.get("price", 0) or h.cost_price)
+            return h.stock_code, float(q.get("price") or 0)
         except Exception as e:
-            return h.stock_code, float(h.cost_price)
+            return h.stock_code, 0.0
 
     price_results = await _asyncio.gather(*[_safe_price(h) for h in holdings])
     price_map = dict(price_results)
+    missing = [h.stock_code for h in holdings if price_map[h.stock_code] <= 0]
+    holdings = [h for h in holdings if price_map[h.stock_code] > 0]
+    if not holdings:
+        return "📋 本週週報\n目前查不到任何持股的收盤價"
 
     rows = []
     total_mv = total_cost = 0.0
     for h in holdings:
-        price = price_map.get(h.stock_code, h.cost_price)
+        price = price_map[h.stock_code]
         mv = price * h.shares
         cost = h.cost_price * h.shares
         pnl = mv - cost
@@ -59,6 +63,9 @@ async def generate_weekly_report() -> str:
         f"總市值   {total_mv:>12,.0f}",
         f"總損益   {total_pnl:>+12,.0f} ({total_pnl_pct:+.1f}%)",
     ]
+
+    if missing:
+        lines.append(f"（{'、'.join(dict.fromkeys(missing))} 查不到股價，沒有計入）")
 
     # AI 一句話建議
     try:

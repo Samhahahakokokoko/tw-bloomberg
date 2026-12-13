@@ -19,7 +19,7 @@ async def get_sentiment_why() -> str:
     try:
         from .twse_service import fetch_market_overview
         ov = await fetch_market_overview()
-        pct = float(ov.get("change_pct", 0) or 0)
+        pct = float(ov["change_pct"])      # 沒有就不列這一項
         delta = max(-20.0, min(20.0, pct * 13.3))
         score += delta
         sign = "+" if pct >= 0 else ""

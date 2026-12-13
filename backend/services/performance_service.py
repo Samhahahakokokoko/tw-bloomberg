@@ -47,12 +47,14 @@ async def _calc_user_performance(user_id: str) -> dict | None:
     async def _safe_price(h):
         try:
             q = await fetch_realtime_quote(h.stock_code)
-            return h.stock_code, float(q.get("price", 0) or h.cost_price)
+            return h.stock_code, float(q.get("price") or 0)
         except Exception as e:
-            return h.stock_code, float(h.cost_price)
+            return h.stock_code, 0.0
 
     price_results = await _asyncio.gather(*[_safe_price(h) for h in holdings])
     price_map = dict(price_results)
+    if any(p <= 0 for p in price_map.values()):      # 少一檔就不是完整績效：不排名，也不存成當天紀錄
+        return None
 
     total_mv = total_cost = 0.0
     best_code = worst_code = ""
@@ -60,7 +62,7 @@ async def _calc_user_performance(user_id: str) -> dict | None:
     worst_pct = float("inf")
 
     for h in holdings:
-        price = price_map.get(h.stock_code, h.cost_price)
+        price = price_map[h.stock_code]
 
         mv   = price * h.shares
         cost = h.cost_price * h.shares

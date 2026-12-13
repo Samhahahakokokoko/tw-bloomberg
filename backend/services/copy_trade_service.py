@@ -75,9 +75,9 @@ async def get_shared_portfolio(db: AsyncSession, share_code: str) -> dict | None
     async def _safe_price(h):
         try:
             q = await fetch_realtime_quote(h.stock_code)
-            return h.stock_code, float(q.get("price", 0) or h.cost_price)
+            return h.stock_code, float(q.get("price") or 0)
         except Exception as e:
-            return h.stock_code, float(h.cost_price)
+            return h.stock_code, 0.0
 
     price_results = await _asyncio.gather(*[_safe_price(h) for h in holdings])
     price_map = dict(price_results)
@@ -85,8 +85,11 @@ async def get_shared_portfolio(db: AsyncSession, share_code: str) -> dict | None
     portfolio_items = []
     total_mv = total_cost = 0.0
     for h in holdings:
-        price = price_map.get(h.stock_code, h.cost_price)
-
+        price = price_map.get(h.stock_code) or 0
+        if price <= 0:      # 查不到股價：列出來，但不估值、不計入合計
+            portfolio_items.append({"stock_code": h.stock_code, "stock_name": h.stock_name or "", "shares": h.shares,
+                                    "cost_price": h.cost_price, "current_price": None, "pnl_pct": None})
+            continue
         mv   = price * h.shares
         cost = h.cost_price * h.shares
         pnl  = mv - cost
@@ -111,8 +114,9 @@ async def get_shared_portfolio(db: AsyncSession, share_code: str) -> dict | None
         "display_name":  shared.display_name,
         "description":   shared.description,
         "holdings":      portfolio_items,
-        "total_mv":      round(total_mv),
-        "total_pnl_pct": round(total_pnl_pct, 2),
+        "missing":       sum(i["current_price"] is None for i in portfolio_items),
+        "total_mv":      round(total_mv) if total_cost else None,
+        "total_pnl_pct": round(total_pnl_pct, 2) if total_cost else None,
     }
 
 

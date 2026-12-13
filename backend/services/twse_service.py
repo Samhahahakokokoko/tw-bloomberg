@@ -58,11 +58,39 @@ async def fetch_twse_quote(stock_code: str) -> dict:
 
 async def fetch_realtime_quote(stock_code: str) -> dict:
     """最近一次官方收盤。即時報價站不允許自動抓取，所以沒有盤中價。"""
-    for source in (_fetch_twse_daily_quote, _fetch_tpex_daily_quote):
-        result = await source(stock_code)
+    tasks = [asyncio.create_task(f(stock_code)) for f in (_fetch_twse_daily_quote, _fetch_tpex_daily_quote)]      # 上市、上櫃各查各的，一邊卡住不拖累另一邊
+    _LOOKUPS.update(tasks)
+    for t in tasks:
+        t.add_done_callback(_LOOKUPS.discard)
+    for done in asyncio.as_completed(tasks):
+        result = await done
         if (result.get("price") or 0) > 0:      # 當天沒成交時收盤價是 "--"，不能當成 0 元
             return result
     return {}
+
+
+_LOOKUPS: set = set()        # 先回答的那邊用完就走，另一邊留著把快取填好
+_rows_cache: dict = {}       # 市場 → (到期時間, 資料)
+_rows_lock: dict = {}
+
+
+async def _daily_rows(market: str) -> list:
+    """官方收盤表：五分鐘內共用一份；抓不到就一分鐘後再試，不拿舊的充數。"""
+    key = (market, asyncio.get_running_loop())
+    if key not in _rows_lock:
+        for k in [k for k in _rows_lock if k[1].is_closed()]:
+            del _rows_lock[k]
+        _rows_lock[key] = asyncio.Lock()
+    async with _rows_lock[key]:
+        until, rows = _rows_cache.get(market, (0, []))
+        if time.monotonic() >= until:
+            try:
+                rows = await (_raw_twse_daily_all if market == "twse" else _raw_tpex_daily_all)()
+            except Exception as e:
+                logger.error(f"[quote] {market}: {type(e).__name__}: {e}")
+                rows = []
+            _rows_cache[market] = (time.monotonic() + (300 if rows else 60), rows)
+        return rows
 
 
 _TRIGGER_SLOTS = asyncio.Semaphore(8)
@@ -116,23 +144,8 @@ async def _raw_tpex_daily_all() -> list:
 # ── 公開 / 半公開查詢函式（final-fallback try/except 保留）──────────────────────
 
 async def _fetch_twse_daily_quote(stock_code: str) -> dict:
-    # Fast path: use screener's in-memory price cache to avoid fetching all 1353 stocks
     try:
-        from .report_screener import _fetch_rt_cache, is_today
-        p = (await _fetch_rt_cache()).get("prices", {}).get(stock_code)
-        if p and p.get("close", 0) > 0:
-            return {
-                "code": stock_code, "name": p.get("name", stock_code),
-                "price": p["close"], "close": p["close"],
-                **{k: p[k] for k in ("change", "change_pct", "volume") if k in p},
-                "source": "rt_cache_daily", "source_label": "TWSE 收盤",
-                "is_realtime": False, "as_of": p.get("date", ""),
-                "is_stale": not is_today(p.get("date", "")),
-            }
-    except Exception as e:
-        pass
-    try:
-        for item in await _raw_twse_daily_all():
+        for item in await _daily_rows("twse"):
             if item.get("Code") == stock_code:
                 return _normalize_twse_quote(item)
     except Exception as e:
@@ -157,7 +170,7 @@ async def fetch_trigger_quote(stock_code: str) -> dict:
                 logger.debug(f"[trigger] {stock_code}{suffix}: {type(e).__name__}")
                 continue
             if price <= 0 or (volume <= 0 and not index) or at.date() != datetime.now(tpe).date():
-                return {}
+                continue
             return {"code": stock_code, "price": price, "close": price, "change": round(price - prev, 2) if prev else None,      # 不知道昨收就不給漲跌
                     "change_pct": round((price / prev - 1) * 100, 2) if prev else None, "volume": volume // 1000,
                     "source": "yahoo_delayed", "source_label": f"延遲報價 {at:%H:%M}", "is_realtime": False, "is_stale": False, "as_of": at.isoformat()}
@@ -166,7 +179,7 @@ async def fetch_trigger_quote(stock_code: str) -> dict:
 
 async def _fetch_tpex_daily_quote(stock_code: str) -> dict:
     try:
-        for item in await _raw_tpex_daily_all():
+        for item in await _daily_rows("tpex"):
             if item.get("SecuritiesCompanyCode") == stock_code:
                 return _normalize_tpex_quote(item)
     except Exception as e:

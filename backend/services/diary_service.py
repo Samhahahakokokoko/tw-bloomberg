@@ -12,14 +12,14 @@ async def generate_diary(uid: str = "") -> str:
 
     # 1. 大盤數據
     market_idx = "N/A"
-    market_chg_pct = 0.0
+    market_chg_pct = None
     sentiment_score = 50
     sentiment_label = "中性"
     try:
         from backend.services.twse_service import fetch_market_overview
         ov = await fetch_market_overview()
-        market_idx = f"{float(ov.get('index', 0)):,.1f}" if ov.get("index") else "N/A"
-        market_chg_pct = float(ov.get("change_pct", 0) or 0)
+        market_idx = f"{float(ov['value']):,.1f}"
+        market_chg_pct = float(ov["change_pct"])
         sign = "+" if market_chg_pct >= 0 else ""
         lines.append(f"📈 大盤：{market_idx}  {sign}{market_chg_pct:.2f}%")
     except Exception as e:
@@ -149,7 +149,7 @@ async def generate_diary(uid: str = "") -> str:
     try:
         import anthropic as _anthropic
         api_key = os.getenv("ANTHROPIC_API_KEY", "")
-        if api_key:
+        if api_key and market_chg_pct is not None:
             client = _anthropic.AsyncAnthropic(api_key=api_key)
             prompt = (
                 f"今日台股大盤漲跌{market_chg_pct:+.2f}%，"

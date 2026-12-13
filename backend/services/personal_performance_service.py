@@ -37,13 +37,17 @@ async def get_personal_performance(uid: str) -> dict:
         ], return_exceptions=True)
         for h, r in zip(holdings, results):
             if isinstance(r, dict):
-                prices[h.stock_code] = float(r.get("close") or r.get("price") or h.cost_price)
+                prices[h.stock_code] = float(r.get("close") or r.get("price") or 0)
 
     # 計算持倉市值和損益
     total_cost = total_mv = 0.0
+    missing = 0
     for h in holdings:
+        if not prices.get(h.stock_code):      # 查不到股價就不計入，不拿成本價代替
+            missing += 1
+            continue
         cost = float(h.cost_price or 0) * int(h.shares or 0)
-        mv   = prices.get(h.stock_code, float(h.cost_price or 0)) * int(h.shares or 0)
+        mv   = prices[h.stock_code] * int(h.shares or 0)
         total_cost += cost
         total_mv   += mv
 
@@ -71,6 +75,7 @@ async def get_personal_performance(uid: str) -> dict:
     return {
         "uid":            uid,
         "holdings_count": len(holdings),
+        "missing":        missing,
         "total_cost":     total_cost,
         "total_mv":       total_mv,
         "unrealized_pnl": unrealized_pnl,
@@ -192,7 +197,7 @@ def format_performance_report(data: dict) -> str:
         "─" * 28,
         "",
         "【持倉概況】",
-        f"  持股：{data['holdings_count']} 支",
+        f"  持股：{data['holdings_count']} 支" + (f"（{data['missing']} 支查不到股價，以下不計入）" if data.get("missing") else ""),
         f"  總成本：{data['total_cost']:,.0f} 元",
         f"  現值：{data['total_mv']:,.0f} 元",
         f"  未實現損益：{pnl_str(data['unrealized_pnl'])}（{pct_str(data['unrealized_pct'])}）",

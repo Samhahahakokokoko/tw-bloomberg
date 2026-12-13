@@ -214,7 +214,7 @@ def test_official_texts_are_fetched_by_us_and_filtered_by_time(store, monkeypatc
     monkeypatch.setattr(ac.httpx, "AsyncClient", lambda **kw: seen.append(kw) or real(transport=httpx.MockTransport(fn)))
     rows = go(ac._news_rows())
     assert seen[0]["follow_redirects"] is False
-    assert [t for t, _ in rows] == ["中央銀行：新聞稿", "重大訊息 2330 甲：主旨", "重大訊息 9999 甲：主旨", "重大訊息 1111 甲：主旨"] and rows[1][1] == "說明全文" and rows[0][1] == "央行內文" * 40
+    assert [t for t, _ in rows] == ["中央銀行：新聞稿", "重大訊息 9999 甲：主旨", "重大訊息 2330 甲：主旨", "重大訊息 1111 甲：主旨"] and rows[1][1] == "說明全文" and rows[0][1] == "央行內文" * 40
 
 
 def test_impossible_timestamps_are_rejected():
@@ -224,7 +224,7 @@ def test_impossible_timestamps_are_rejected():
 def test_conclusions_may_not_carry_figures():
     for ok in ("萬一跌破就停手", "千萬不要追高", "大陸與零售數據一致轉弱，參考第四季財報", "三大法人若一起賣，先退一步", "先等指數站回 20 日線", "觀察 3 天", "外資態度一致"):
         assert ac.no_figures(ok), ok
-    for bad in ("外資賣超 80 億", "外資賣超八十億", "跌破 39,424", "跌五成", "上漲 3%", "看１２３", "預估上漲三個百分點", "300月營收", "上看壹萬點", "看三百", "翻倍", "上看萬八", "挑戰千二", "守住萬一", "目標十七", "看二零二五", "上看一一", "上看①", "目標Ⅷ", "十分之一機會", "看參萬", "萬一點", "目標 500日高", "萬一 點", "每股 30日圓", "每股 30 日 圓"):
+    for bad in ("外資賣超 80 億", "外資賣超八十億", "跌破 39,424", "跌五成", "上漲 3%", "看１２３", "預估上漲三個百分點", "300月營收", "上看壹萬點", "看三百", "翻倍", "上看萬八", "挑戰千二", "守住萬一", "目標十七", "看二零二五", "上看一一", "上看①", "目標Ⅷ", "十分之一機會", "看參萬", "萬一點", "目標 500日高", "萬一 點", "每股 30日圓", "每股 30 日 圓", "每股 30 日 圆", "每股 30 日 円"):
         assert not ac.no_figures(bad), bad
 
 
@@ -377,7 +377,7 @@ def test_a_stock_without_a_trade_has_no_quote_instead_of_zero(monkeypatch):
 
     async def tpex():
         return []
-    monkeypatch.setattr(rs, "_rt_cache", {"prices": {}})
+    monkeypatch.setattr(tw, "_rows_cache", {})
     monkeypatch.setattr(tw, "_raw_twse_daily_all", twse)
     monkeypatch.setattr(tw, "_raw_tpex_daily_all", tpex)
     assert go(tw.fetch_realtime_quote("9999")) == {}
@@ -664,13 +664,6 @@ def test_unknown_valuation_is_null_in_the_api_and_unknown_in_text(monkeypatch):
     assert "算不出來" in t and "總損益：+0" not in t
 
 
-def test_cached_quote_keeps_the_point_change(monkeypatch):
-    from datetime import datetime as dt
-    from backend.services import report_screener as rs, twse_service as tw
-    monkeypatch.setattr(rs, "_rt_cache", {"ts": dt.now(), "prices": {"2330": {"close": 110.0, "change": 10.0, "change_pct": 10.0, "date": "2026-12-11"}}})
-    q = go(tw._fetch_twse_daily_quote("2330"))
-    assert (q["change"], q["change_pct"]) == (10.0, 10.0)
-
 
 def test_mood_fetches_breadth_itself(monkeypatch):
     from backend.services import market_sentiment as ms, report_screener as rs, twse_service as tw
@@ -950,21 +943,6 @@ def test_news_outage_is_not_reported_as_no_news():
     assert "也可能抓不到" in ac.make_brief("d", "", "", "", [], "")
 
 
-def test_an_expired_price_cache_is_refreshed_once_for_everyone(monkeypatch):
-    from backend.services import report_screener as rs, twse_service as tw
-    box, calls = {"ts": datetime.now() - timedelta(hours=9), "prices": {"2330": {"close": 1.0, "date": "2026-12-10"}}}, []
-
-    async def load():
-        calls.append(1)
-        await asyncio.sleep(0.01)
-        box.update(ts=datetime.now(), prices={"2330": {"close": 2.0, "date": "2026-12-11"}})
-    monkeypatch.setattr(rs, "_rt_cache", box)
-    monkeypatch.setattr(rs, "_load_rt_cache", load)
-
-    async def many():
-        return await asyncio.gather(*[tw._fetch_twse_daily_quote("2330") for _ in range(20)])
-    assert {q["price"] for q in go(many())} == {2.0} and len(calls) == 1
-
 
 def test_a_mostly_flat_market_is_not_a_selloff(monkeypatch):
     from backend.services import market_breadth as mb, report_screener as rs
@@ -997,3 +975,88 @@ def test_incomplete_index_row_is_not_a_flat_market(monkeypatch):
     monkeypatch.setattr(tw, "_overview_cache", {})
     monkeypatch.setattr(tw.httpx, "AsyncClient", lambda **k: real(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=[{"指數": "發行量加權股價指數", "收盤指數": "30000", "漲跌點數": ""}]))))
     assert go(tw.fetch_market_overview()) == {}
+
+
+def test_each_market_is_fetched_once_and_never_waits_for_the_other(monkeypatch):
+    from backend.services import twse_service as tw
+    calls = []
+
+    async def twse():
+        calls.append(1)
+        await asyncio.sleep(0.01)
+        return [{"Code": "2330", "ClosingPrice": "110", "Change": "10", "Date": "1151211"}]
+
+    async def tpex():
+        await asyncio.sleep(30)
+    for k, v in (("_rows_cache", {}), ("_raw_twse_daily_all", twse), ("_raw_tpex_daily_all", tpex)):
+        monkeypatch.setattr(tw, k, v)
+
+    async def many():
+        return await asyncio.wait_for(asyncio.gather(*[tw.fetch_realtime_quote("2330") for _ in range(20)]), 2)
+    assert {(q["price"], q["change"]) for q in go(many())} == {(110.0, 10.0)} and len(calls) == 1
+    tw._rows_cache["twse"] = (0, [{"Code": "2330", "ClosingPrice": "99", "Date": "1151210"}])      # 過期的不能再用
+    assert go(many())[0]["price"] == 110.0
+
+
+def test_trigger_quote_tries_otc_when_listed_answer_is_unusable(monkeypatch):
+    from backend.services import twse_service as tw
+    import time
+    real = httpx.AsyncClient
+
+    def fn(r):
+        otc = r.url.path.endswith(".TWO")
+        return httpx.Response(200, json={"chart": {"result": [{"meta": {"regularMarketPrice": 50 if otc else 9, "regularMarketTime": int(time.time()), "regularMarketVolume": 5000 if otc else 0}}]}})
+    monkeypatch.setattr(tw.httpx, "AsyncClient", lambda **k: real(transport=httpx.MockTransport(fn)))
+    assert go(tw.fetch_trigger_quote("6488"))["price"] == 50
+
+
+def test_morning_report_without_index_has_no_zero_card(monkeypatch):
+    from line_webhook import handler as h
+
+    async def none(): return {}
+    async def text(): return "早報文字"
+    monkeypatch.setattr(h, "fetch_market_overview", none)
+    monkeypatch.setattr(h, "generate_morning_report", text)
+    m, = go(h._cmd_morning())
+    assert "早報文字" in str(m) and "0.00" not in str(m)
+
+
+def test_market_mood_pages_do_not_invent_missing_parts():
+    from backend.services import ai_feed, market_cycle_service as mc, psychology_service as ps
+    assert mc._money_flow_score({})["score"] is None
+    assert ai_feed.build_ai_feed_text({"date": "12/14", "top_stocks": []}) == ""
+    d = dict(fear_greed=ps._calc_fear_greed({}, {}, {}), chase_ratio=ps._calc_chase_ratio({}), retail_sent=ps._calc_retail_sentiment({}, {}), advice="x", updated_at="")
+    assert d["fear_greed"]["score"] == 50 and "0.00%" not in ps.format_psychology_report(d)
+
+
+def test_shared_portfolio_never_uses_cost_as_price(monkeypatch):
+    from types import SimpleNamespace as N
+    from backend.services import copy_trade_service as ct, performance_service as pf
+    h = [N(stock_code="1", stock_name="甲", shares=10, cost_price=100.0), N(stock_code="2", stock_name="乙", shares=10, cost_price=100.0)]
+
+    class DB:
+        async def execute(self, q):
+            return N(scalar_one_or_none=lambda: N(user_id="u", display_name="d", description=""), scalars=lambda: N(all=lambda: h))
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): pass
+
+    async def quote(c): return {"price": 110} if c == "1" else {}
+    monkeypatch.setattr(ct, "fetch_realtime_quote", quote)
+    monkeypatch.setattr(pf, "fetch_realtime_quote", quote)
+    monkeypatch.setattr(pf, "AsyncSessionLocal", DB)
+    r = go(ct.get_shared_portfolio(DB(), "x"))
+    assert r["holdings"][1]["current_price"] is None and (r["total_mv"], r["total_pnl_pct"], r["missing"]) == (1100, 10.0, 1)
+    assert go(pf._calc_user_performance("u")) is None
+
+
+def test_announcements_do_not_wait_for_prices(monkeypatch):
+    from backend.services import report_screener as rs
+
+    async def never(): raise AssertionError("waited for prices")
+    monkeypatch.setattr(rs, "_fetch_rt_cache", never)
+    row = {"公司代號": "2330", "公司名稱": "甲", "主旨 ": "主旨", "說明": "全文", "發言日期": "1151214", "發言時間": "70003"}
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=[row] if "_L" in str(r.url) else []))) as c:
+            return await ac._announcements(c, datetime(2026, 12, 13))
+    assert len(go(run())) == 1

@@ -8,7 +8,7 @@ from typing import Optional
 import httpx
 from loguru import logger
 
-from .twse_service import fetch_market_overview, fetch_institutional
+from .twse_service import fetch_market_overview
 
 
 async def generate_ai_feed() -> dict:
@@ -19,47 +19,29 @@ async def generate_ai_feed() -> dict:
     today = datetime.now().strftime("%m/%d")
     data: dict = {
         "date":          today,
-        "sectors":       "散熱 AI伺服器 PCB",
         "top_stocks":    [],
         "risk_warning":  "",
-        "ai_action":     "建議觀察，等待方向確認",
-        "foreign_flow":  0,
-        "flow_sector":   "半導體",
-        "sentiment":     50,
-        "market_bias":   "中性",
     }
 
     try:
         ov = await fetch_market_overview()
         if ov:
+            from .report_screener import _iso_day
             chg = ov.get("change", 0) or 0
             pct = ov.get("change_pct", 0) or 0
+            data["index_day"]    = _iso_day(ov.get("date"))
             data["index_value"]  = ov.get("value", 0)
             data["index_change"] = chg
             data["index_pct"]    = pct
             # 大盤情緒估算
             if pct >= 1.0:
-                data["sentiment"]   = 72
                 data["market_bias"] = "偏多"
             elif pct <= -1.0:
-                data["sentiment"]   = 32
                 data["market_bias"] = "偏空"
             else:
-                data["sentiment"]   = 52
                 data["market_bias"] = "中性"
     except Exception as e:
         logger.warning(f"[ai_feed] market_overview failed: {e}")
-
-    try:
-        inst = await fetch_institutional("2330")
-        if inst:
-            fn = inst.get("foreign_net", 0) or 0
-            data["foreign_flow"]  = fn / 1e8   # 億
-            data["flow_sector"] = "半導體" if fn > 0 else "防禦類股"
-            if fn < -5e8:
-                data["risk_warning"] = f"外資大量賣超 {abs(fn)/1e8:.1f}億，注意風險"
-    except Exception as e:
-        logger.warning(f"[ai_feed] institutional failed: {e}")
 
     try:
         from .report_screener import momentum_screener
@@ -79,10 +61,7 @@ async def generate_ai_feed() -> dict:
 def build_ai_feed_text(data: dict) -> str:
     """把 AI Feed 資料轉成 LINE 文字訊息"""
     today = data.get("date", datetime.now().strftime("%m/%d"))
-    lines = [f"🌅 今日市場簡報  {today}", "─" * 22]
-
-    # 主流族群
-    lines.append(f"📈 今日主流族群：{data.get('sectors', '--')}")
+    lines = [f"🌅 市場簡報  {today}", "─" * 22]
 
     # 最強個股
     top = data.get("top_stocks", [])
@@ -98,21 +77,10 @@ def build_ai_feed_text(data: dict) -> str:
     if risk:
         lines.append(f"⚠️ 風險警告：{risk}")
 
-    # AI 操作
-    lines.append(f"🤖 AI今日操作：{data.get('ai_action', '--')}")
+    if data.get("market_bias"):
+        lines.append(f"📰 大盤：{data['market_bias']}（{data.get('index_day') or '日期不明'} 收盤 {data['index_value']:,.2f}，{data['index_pct']:+.2f}%）")
 
-    # 資金流向
-    fn = data.get("foreign_flow", 0)
-    if fn:
-        direction = "買超" if fn > 0 else "賣超"
-        lines.append(f"💰 資金流向：外資{direction}{abs(fn):.0f}億，集中{data.get('flow_sector', '--')}")
-
-    # 市場情緒
-    sent  = data.get("sentiment", 50)
-    bias  = data.get("market_bias", "中性")
-    lines.append(f"📰 市場情緒：{bias} {sent}/100")
-
-    return "\n".join(lines)
+    return "\n".join(lines) if len(lines) > 2 else ""
 
 
 def build_ai_feed_qr() -> dict:
@@ -149,6 +117,9 @@ async def push_ai_feed():
 
     data = await generate_ai_feed()
     text = build_ai_feed_text(data)
+    if not text:
+        logger.info("[ai_feed] no data, nothing sent")
+        return
     qr   = build_ai_feed_qr()
 
     message = {

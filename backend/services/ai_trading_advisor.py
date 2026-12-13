@@ -278,7 +278,7 @@ async def check_realtime_alerts(stock_code: str) -> list[str]:
             else:
                 break
         if consec >= 3:
-            alerts.append(f"🏛 {stock_code} 外資連買 {consec} 日！")
+            alerts.append(f"🏛 {stock_code} 外資連買 {consec} 日（資料到 {chips[-1].get('date') or '日期不明'}）")
 
     except Exception as e:
         logger.error(f"[Advisor] realtime alert error {stock_code}: {e}")
