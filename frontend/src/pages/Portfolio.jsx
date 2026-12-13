@@ -127,7 +127,7 @@ export default function Portfolio() {
             <table className="w-full text-xs">
               <thead>
                 <tr className="text-terminal-muted border-b border-terminal-border">
-                  {["代碼", "名稱", "股數", "成本", "現價", "市值", "損益", ""].map((h) => (
+                  {["代碼", "名稱", "股數", "成本", "最近收盤", "市值", "損益", ""].map((h) => (
                     <th key={h} className="text-left py-1 pr-2">{h}</th>
                   ))}
                 </tr>
@@ -139,7 +139,7 @@ export default function Portfolio() {
                     <td className="py-1.5 pr-2">{h.stock_name}</td>
                     <td className="py-1.5 pr-2">{h.shares.toLocaleString()}</td>
                     <td className="py-1.5 pr-2">{h.cost_price}</td>
-                    <td className="py-1.5 pr-2">{h.current_price ?? "--"}</td>
+                    <td className="py-1.5 pr-2">{h.current_price ?? "--"}{h.as_of && <span className="text-terminal-muted text-xs ml-1">{h.as_of.slice(5)}</span>}</td>
                     <td className="py-1.5 pr-2">{h.market_value?.toLocaleString() ?? "--"}</td>
                     <td className="py-1.5 pr-2">
                       {h.pnl == null ? "--" : <PriceTag value={h.pnl} pct={h.pnl_pct} />}

@@ -90,7 +90,7 @@ def clean(s, limit: int = 90) -> str:
     return "" if _PROMO.search(s) else s if len(s) <= limit else s[:limit - 1] + "…"
 
 
-_PERIOD = re.compile(r"(?<!\d)((5|10|20|60|120|240)\s*(日線|日均線)|\d{1,2}\s*(日(?![圓元幣])|天|週|周|個月|分鐘)|(1[0-2]|[1-9])\s*月)")
+_PERIOD = re.compile(r"(?<!\d)((5|10|20|60|120|240)\s*(日線|日均線)|\d{1,2}\s*(日(?!\s*[圓元幣塊])|天|週|周|個月|分鐘)|(1[0-2]|[1-9])\s*月)")
 # 這些詞裡的「一、二、三、十、百、千、萬」不是數字；先拿掉，剩下任何數字字元都不准（①、Ⅷ、壹、參、１ 也算）
 _WORDS = re.compile(r"(?<![一-鿿])萬一(?!\s*[點元塊圓])|千萬(?=不|別|要)|進一步|[單統唯]一|一[旦致定般樣直些起路步波邊面]|另?一方面?|另一|之一|第一[季時]|第[一二三四]季|[上下]一[個週季]|三大法人|三角|兩[方者邊岸]|"
                     r"零售|零組件|陸[股資續]|大陸|參[考與數加]|百貨|什麼")
@@ -294,7 +294,7 @@ async def _announcements(c: httpx.AsyncClient, since: datetime) -> list[tuple[st
             for x in r.json():
                 at = _roc(str(x.get("發言日期", "")), str(x.get("發言時間", "")))
                 p = prices.get(str(x.get(code)), {})
-                if at and at >= since and p:
+                if at and at >= since:      # 查不到股價也不丟掉，只是排在後面
                     title = " ".join(str(x.get("主旨 ") or x.get("主旨") or "").split())
                     text = " ".join(str(x.get("說明", "")).split())
                     if 0 < len(text) <= MAX_TEXT:

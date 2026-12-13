@@ -79,7 +79,7 @@ async def calculate_breadth() -> BreadthSnapshot:
         snap.limit_down    = limit_down
         snap.strong_pct    = round(strong_pct, 1)
         snap.breadth_score = round(score, 1)
-        snap.warning       = advances / max(advances + declines, 1) < 0.2      # 全市場八成下跌
+        snap.warning       = declines / total >= 0.8      # 全市場（含平盤）八成下跌
 
     except NoRealData:
         raise

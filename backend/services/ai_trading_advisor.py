@@ -254,29 +254,23 @@ async def check_realtime_alerts(stock_code: str) -> list[str]:
     """
     alerts = []
     try:
-        from .twse_service import fetch_realtime_quote, fetch_kline
+        from .twse_service import fetch_trigger_quote, fetch_kline
         from .chip_service import fetch_chip_history
 
-        q = await fetch_realtime_quote(stock_code)
-        price  = q.get("price", 0)
-        volume = q.get("volume", 0)
+        q = await fetch_trigger_quote(stock_code)      # 只認今天的成交；沒有就不判斷量價
+        price, volume = q.get("price") or 0, (q.get("volume") or 0) * 1000      # K 線的量是股數
 
-        kline = await fetch_kline(stock_code)
-        if len(kline) >= 21:
-            closes  = [float(k["close"])  for k in kline]
-            volumes = [int(k["volume"])   for k in kline]
-            avg_vol = sum(volumes[-21:-1]) / 20 if len(volumes) >= 21 else 0
-
-            # 爆量警報
+        today = str(q.get("as_of") or "")[:10]
+        kline = [k for k in await fetch_kline(stock_code) if str(k.get("date"))[:10] < today] if q else []
+        if len(kline) >= 20:
+            avg_vol = sum(int(k["volume"]) for k in kline[-20:]) / 20
             if avg_vol > 0 and volume >= avg_vol * 2.5:
-                alerts.append(f"⚡ {stock_code} 爆量！成交量為均量 {volume/avg_vol:.1f}x")
+                alerts.append(f"⚡ {stock_code} 爆量！今天成交量已是 20 日均量的 {volume/avg_vol:.1f} 倍")
+            high = max(float(k["close"]) for k in kline)
+            if price > high:
+                alerts.append(f"🏆 {stock_code} 超過近 {len(kline)} 個交易日的最高收盤 {high:.1f}")
 
-            # 52週新高
-            high_52w = max(closes[-min(252, len(closes)):])
-            if price >= high_52w * 0.99:
-                alerts.append(f"🏆 {stock_code} 突破近年高點 {high_52w:.1f}")
-
-        chips = await fetch_chip_history(stock_code, 5)
+        chips = (await fetch_chip_history(stock_code, 5)) or []
         consec = 0
         for c in reversed(chips):
             if c.get("foreign_net", 0) > 0:

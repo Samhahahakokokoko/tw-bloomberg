@@ -2981,7 +2981,7 @@ async def _cmd_ai_stock(stock_code: str) -> list:
         alerts   = await check_realtime_alerts(stock_code)
         text     = analysis
         if alerts:
-            text += "\n\n⚡ 即時訊號\n" + "\n".join(alerts)
+            text += "\n\n⚡ 今日訊號（報價約延遲 20 分鐘）\n" + "\n".join(alerts)
         return [_text(text[:5000], qr_items(
             (f"📊 報價 {stock_code}", f"/quote {stock_code}"),
             (f"⭐ 自選 {stock_code}", f"/watch {stock_code}"),

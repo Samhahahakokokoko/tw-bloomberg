@@ -20,6 +20,7 @@ import math
 import re
 import unicodedata
 from dataclasses import dataclass, field
+import asyncio
 from datetime import datetime
 from enum import Enum
 from ..utils.source_policy import NoRealData, no_data
@@ -452,17 +453,35 @@ async def _fetch_fund(client) -> None:
         _fund["day"] = today
 
 
+_rt_lock: dict = {}          # 每個 event loop 一把鎖
+
+
 async def _fetch_rt_cache() -> dict:
+    """快取過期就重抓；同時很多人要也只抓一次，抓不到就隔一分鐘再試。"""
+    def fresh() -> bool:
+        now = datetime.now()
+        ts, tried = _rt_cache.get("ts"), _rt_cache.get("tried")
+        return bool(ts and (now - ts).total_seconds() < _RT_TTL_SECONDS or tried and (now - tried).total_seconds() < 60)
+    if fresh():
+        return _rt_cache
+    loop = asyncio.get_running_loop()
+    if loop not in _rt_lock:
+        _rt_lock.clear()
+        _rt_lock[loop] = asyncio.Lock()
+    async with _rt_lock[loop]:
+        if not fresh():
+            await _load_rt_cache()
+            _rt_cache["tried"] = datetime.now()
+    return _rt_cache
+
+
+async def _load_rt_cache() -> dict:
     """
     [FIX-1] 從 TWSE OpenAPI 批次抓取所有上市股票的今日收盤/量/法人。
     結果快取 5 分鐘，避免重複呼叫。
     """
     from .twse_service import _change, lots
     now = datetime.now()
-    ts  = _rt_cache.get("ts")
-    if ts and (now - ts).total_seconds() < _RT_TTL_SECONDS:
-        return _rt_cache   # 快取有效，直接回傳
-
     prices: dict[str, dict] = {}
     chips:  dict[str, dict] = {}
 

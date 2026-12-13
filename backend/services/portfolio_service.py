@@ -60,6 +60,7 @@ async def get_portfolio(db: AsyncSession, user_id: str = "") -> list[dict]:
 
         output.append({
             "id":               h.id,
+            "as_of":            str(quote.get("as_of") or "")[:10],      # 這個價格是哪一天的
             "user_id":          h.user_id,
             "stock_code":       h.stock_code,
             "stock_name":       (h.stock_name or quote.get("name", "")) + ("（查無現價，未計入合計）" if missing else ""),

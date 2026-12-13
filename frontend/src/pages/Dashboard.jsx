@@ -117,7 +117,7 @@ export default function Dashboard() {
               <tr className="text-terminal-muted border-b border-terminal-border">
                 <th className="text-left py-1">代碼</th>
                 <th className="text-left py-1">名稱</th>
-                <th className="text-right py-1">現價</th>
+                <th className="text-right py-1">最近收盤</th>
                 <th className="text-right py-1">市值</th>
                 <th className="text-right py-1">損益</th>
               </tr>

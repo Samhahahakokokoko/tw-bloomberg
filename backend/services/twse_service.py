@@ -118,8 +118,8 @@ async def _raw_tpex_daily_all() -> list:
 async def _fetch_twse_daily_quote(stock_code: str) -> dict:
     # Fast path: use screener's in-memory price cache to avoid fetching all 1353 stocks
     try:
-        from .report_screener import _rt_cache
-        p = _rt_cache.get("prices", {}).get(stock_code)
+        from .report_screener import _fetch_rt_cache, is_today
+        p = (await _fetch_rt_cache()).get("prices", {}).get(stock_code)
         if p and p.get("close", 0) > 0:
             return {
                 "code": stock_code, "name": p.get("name", stock_code),
@@ -127,7 +127,7 @@ async def _fetch_twse_daily_quote(stock_code: str) -> dict:
                 **{k: p[k] for k in ("change", "change_pct", "volume") if k in p},
                 "source": "rt_cache_daily", "source_label": "TWSE 收盤",
                 "is_realtime": False, "as_of": p.get("date", ""),
-                "is_stale": p.get("date", "") != datetime.now().strftime("%Y-%m-%d"),
+                "is_stale": not is_today(p.get("date", "")),
             }
     except Exception as e:
         pass
@@ -242,6 +242,8 @@ async def fetch_market_overview() -> dict:
             data = resp.json()
             taiex = next((x for x in data if x.get("指數") == "發行量加權股價指數"), None)
             if taiex:
+                if any(_safe_float(taiex.get(k), None) is None for k in ("收盤指數", "漲跌點數", "漲跌百分比")):
+                    raise ValueError("TAIEX row incomplete")      # 缺欄位就當沒有，不當成 0
                 sign = 1 if taiex.get("漲跌", "+") == "+" else -1
                 # Use abs() because the raw numeric fields sometimes embed their own sign,
                 # causing sign-flip when multiplied by the 漲跌 indicator.
@@ -307,6 +309,7 @@ def _change(price, change) -> dict:
 
 def _normalize_twse_quote(item: dict) -> dict:
     date = item.get("Date", "")
+    from .report_screener import is_today
     iso_date = _twse_date_to_iso(date)
     return {
         "code": item.get("Code", ""),
@@ -321,7 +324,7 @@ def _normalize_twse_quote(item: dict) -> dict:
         "source": "twse_daily_close",
         "source_label": "TWSE 收盤",
         "is_realtime": False,
-        "is_stale": iso_date != datetime.now().strftime("%Y-%m-%d"),
+        "is_stale": not is_today(iso_date),
         "data_status": "daily_close",
         "as_of": iso_date,
         "timestamp": date,
@@ -330,6 +333,7 @@ def _normalize_twse_quote(item: dict) -> dict:
 
 def _normalize_tpex_quote(item: dict) -> dict:
     date = item.get("Date", "")
+    from .report_screener import is_today
     iso_date = _twse_date_to_iso(date)
     return {
         "code": item.get("SecuritiesCompanyCode", ""),
@@ -344,7 +348,7 @@ def _normalize_tpex_quote(item: dict) -> dict:
         "source": "tpex_daily_close",
         "source_label": "TPEx 收盤",
         "is_realtime": False,
-        "is_stale": iso_date != datetime.now().strftime("%Y-%m-%d"),
+        "is_stale": not is_today(iso_date),
         "data_status": "daily_close",
         "as_of": iso_date,
         "timestamp": date,

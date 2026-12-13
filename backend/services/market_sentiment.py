@@ -58,7 +58,7 @@ async def get_sentiment_score() -> dict:
             return {k: v for k, v in (await _fetch_rt_cache()).get("prices", {}).items() if "change_pct" in v and (not session or _day(v.get("date")) == session)}
         prices = await same_day()
         if not prices and _rt_cache.get("ts"):      # 快取是前一天的：重抓一次
-            _rt_cache["ts"] = None
+            _rt_cache["ts"] = _rt_cache["tried"] = None
             prices = await same_day()
         if prices:
             up   = sum(1 for v in prices.values() if float(v.get("change_pct", 0) or 0) > 0)

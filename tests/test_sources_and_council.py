@@ -3,7 +3,7 @@ import asyncio
 import json
 import pathlib
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import httpx
 import pytest
@@ -214,7 +214,7 @@ def test_official_texts_are_fetched_by_us_and_filtered_by_time(store, monkeypatc
     monkeypatch.setattr(ac.httpx, "AsyncClient", lambda **kw: seen.append(kw) or real(transport=httpx.MockTransport(fn)))
     rows = go(ac._news_rows())
     assert seen[0]["follow_redirects"] is False
-    assert [t for t, _ in rows] == ["中央銀行：新聞稿", "重大訊息 2330 甲：主旨", "重大訊息 9999 甲：主旨"] and rows[1][1] == "說明全文" and rows[0][1] == "央行內文" * 40
+    assert [t for t, _ in rows] == ["中央銀行：新聞稿", "重大訊息 2330 甲：主旨", "重大訊息 9999 甲：主旨", "重大訊息 1111 甲：主旨"] and rows[1][1] == "說明全文" and rows[0][1] == "央行內文" * 40
 
 
 def test_impossible_timestamps_are_rejected():
@@ -224,7 +224,7 @@ def test_impossible_timestamps_are_rejected():
 def test_conclusions_may_not_carry_figures():
     for ok in ("萬一跌破就停手", "千萬不要追高", "大陸與零售數據一致轉弱，參考第四季財報", "三大法人若一起賣，先退一步", "先等指數站回 20 日線", "觀察 3 天", "外資態度一致"):
         assert ac.no_figures(ok), ok
-    for bad in ("外資賣超 80 億", "外資賣超八十億", "跌破 39,424", "跌五成", "上漲 3%", "看１２３", "預估上漲三個百分點", "300月營收", "上看壹萬點", "看三百", "翻倍", "上看萬八", "挑戰千二", "守住萬一", "目標十七", "看二零二五", "上看一一", "上看①", "目標Ⅷ", "十分之一機會", "看參萬", "萬一點", "目標 500日高", "萬一 點", "每股 30日圓"):
+    for bad in ("外資賣超 80 億", "外資賣超八十億", "跌破 39,424", "跌五成", "上漲 3%", "看１２３", "預估上漲三個百分點", "300月營收", "上看壹萬點", "看三百", "翻倍", "上看萬八", "挑戰千二", "守住萬一", "目標十七", "看二零二五", "上看一一", "上看①", "目標Ⅷ", "十分之一機會", "看參萬", "萬一點", "目標 500日高", "萬一 點", "每股 30日圓", "每股 30 日 圓"):
         assert not ac.no_figures(bad), bad
 
 
@@ -665,8 +665,9 @@ def test_unknown_valuation_is_null_in_the_api_and_unknown_in_text(monkeypatch):
 
 
 def test_cached_quote_keeps_the_point_change(monkeypatch):
+    from datetime import datetime as dt
     from backend.services import report_screener as rs, twse_service as tw
-    monkeypatch.setattr(rs, "_rt_cache", {"prices": {"2330": {"close": 110.0, "change": 10.0, "change_pct": 10.0, "date": "2026-12-11"}}})
+    monkeypatch.setattr(rs, "_rt_cache", {"ts": dt.now(), "prices": {"2330": {"close": 110.0, "change": 10.0, "change_pct": 10.0, "date": "2026-12-11"}}})
     q = go(tw._fetch_twse_daily_quote("2330"))
     assert (q["change"], q["change_pct"]) == (10.0, 10.0)
 
@@ -928,10 +929,13 @@ def test_one_market_alone_never_triggers_the_breadth_warning(monkeypatch):
     today = dj.now_tpe().date().isoformat()
 
     async def cache(): return _cache(today, market="上市")
-    async def push(s): raise AssertionError("pushed")
+    pushed = []
+
+    async def push(s): pushed.append(s)
     monkeypatch.setattr(rs, "_fetch_rt_cache", cache)
     monkeypatch.setattr(mb, "push_breadth_warning", push)
     go(mb.run_breadth_check())
+    assert not pushed
     snap = go(mb.calculate_breadth())
     assert snap.warning and "上市" in snap.summary_text() and "上櫃" not in snap.summary_text()
 
@@ -944,3 +948,52 @@ def test_missing_open_high_low_are_unknown():
 
 def test_news_outage_is_not_reported_as_no_news():
     assert "也可能抓不到" in ac.make_brief("d", "", "", "", [], "")
+
+
+def test_an_expired_price_cache_is_refreshed_once_for_everyone(monkeypatch):
+    from backend.services import report_screener as rs, twse_service as tw
+    box, calls = {"ts": datetime.now() - timedelta(hours=9), "prices": {"2330": {"close": 1.0, "date": "2026-12-10"}}}, []
+
+    async def load():
+        calls.append(1)
+        await asyncio.sleep(0.01)
+        box.update(ts=datetime.now(), prices={"2330": {"close": 2.0, "date": "2026-12-11"}})
+    monkeypatch.setattr(rs, "_rt_cache", box)
+    monkeypatch.setattr(rs, "_load_rt_cache", load)
+
+    async def many():
+        return await asyncio.gather(*[tw._fetch_twse_daily_quote("2330") for _ in range(20)])
+    assert {q["price"] for q in go(many())} == {2.0} and len(calls) == 1
+
+
+def test_a_mostly_flat_market_is_not_a_selloff(monkeypatch):
+    from backend.services import market_breadth as mb, report_screener as rs
+    c = _cache("2026-12-11")
+    for i, p in enumerate(c["prices"].values()):
+        p["change_pct"] = -1.0 if i < 2 else 0.0
+
+    async def cache(): return c
+    monkeypatch.setattr(rs, "_fetch_rt_cache", cache)
+    assert not go(mb.calculate_breadth()).warning
+
+
+def test_stock_signals_need_todays_trades(monkeypatch):
+    from backend.services import ai_trading_advisor as ta, chip_service, twse_service as tw
+    q = {}
+
+    async def quote(c): return q
+    async def bars(c): return [{"date": f"2026-11-{i + 1:02d}", "close": 100, "volume": 1000000} for i in range(25)]
+    async def chips(c, n): return []
+    for m, k, v in ((tw, "fetch_trigger_quote", quote), (tw, "fetch_kline", bars), (chip_service, "fetch_chip_history", chips)):
+        monkeypatch.setattr(m, k, v)
+    assert go(ta.check_realtime_alerts("2330")) == []
+    q.update(price=101, volume=3000, as_of="2026-12-14T10:00:00+08:00")
+    assert len(go(ta.check_realtime_alerts("2330"))) == 2
+
+
+def test_incomplete_index_row_is_not_a_flat_market(monkeypatch):
+    from backend.services import twse_service as tw
+    real = httpx.AsyncClient
+    monkeypatch.setattr(tw, "_overview_cache", {})
+    monkeypatch.setattr(tw.httpx, "AsyncClient", lambda **k: real(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=[{"指數": "發行量加權股價指數", "收盤指數": "30000", "漲跌點數": ""}]))))
+    assert go(tw.fetch_market_overview()) == {}
