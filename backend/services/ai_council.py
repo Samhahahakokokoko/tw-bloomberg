@@ -102,7 +102,7 @@ def no_figures(line: str) -> bool:
     if any(unicodedata.category(ch) == "Sc" or ch in "%％‰" for ch in line):      # 有貨幣或百分比符號就是數字
         return False
     s = _WORDS.sub("", _PERIOD.sub("", line))
-    return not (any(unicodedata.numeric(ch, None) is not None or ch in "兩○" for ch in s) or re.search(r"百分|[翻加]倍|半|[數幾]成|腰斬|基點", s))
+    return not (any(unicodedata.numeric(ch, None) is not None or ch in "兩○" for ch in s) or re.search(r"百分|倍|半|[數幾]成|腰斬|基點", s))
 
 
 # ── 呼叫 AI ───────────────────────────────────────────────────────────────────

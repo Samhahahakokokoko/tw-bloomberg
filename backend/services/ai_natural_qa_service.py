@@ -50,8 +50,7 @@ async def get_ai_natural_answer(question: str, uid: str) -> str:
     try:
         from .feargreed_service import get_feargreed
         fg = await get_feargreed()
-        score = fg.get("composite_score", 50)
-        label = fg.get("label", "中性")
+        score, label = fg["score"], fg["bucket"]
         context_parts.append(f"【恐慌貪婪指數】{score}/100（{label}）")
     except Exception as e:
         pass

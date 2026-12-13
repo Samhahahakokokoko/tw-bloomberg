@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 from datetime import datetime, date, timedelta
 from loguru import logger
+from ..utils.source_policy import no_data
 
 _cache: dict = {}
 _cache_ts: dict = {}
@@ -61,16 +62,6 @@ _INDUSTRY_EVENTS: list[dict] = [
      "affects": ["2454", "2317", "2379"]},
 ]
 
-# 預設催化劑（通用）
-_DEFAULT_CATALYSTS = [
-    {"type": "earnings", "title": "季報公布期", "impact": "high",
-     "detail": "台灣上市公司 Q2 財報陸續公布（7-8月），留意 EPS 超預期情況"},
-    {"type": "industry", "title": "Fed 利率決策", "impact": "medium",
-     "detail": "聯準會貨幣政策決議，影響資金成本與科技股估值"},
-    {"type": "policy",   "title": "台灣央行理監事會", "impact": "medium",
-     "detail": "台灣利率政策，影響金融股與高殖利率股"},
-]
-
 _IMPACT_ICON = {"high": "🔥", "medium": "🟡", "low": "🔵"}
 _TYPE_LABEL  = {"earnings": "財報/法說", "customer": "客戶財報", "industry": "產業展覽",
                 "policy": "政策事件", "macro": "總經事件"}
@@ -112,8 +103,7 @@ def _build_catalyst(code: str) -> dict:
     all_cats.sort(key=lambda x: x.get("date", "9999"))
 
     if not all_cats:
-        all_cats = [dict(c, date=(date.today() + timedelta(days=i*14)).isoformat())
-                    for i, c in enumerate(_DEFAULT_CATALYSTS)]
+        no_data(f"{code} 未來三個月的事件")      # 以前會編三個日期
 
     # 評估未來30/60/90天高衝擊事件數
     high_30 = sum(1 for c in all_cats

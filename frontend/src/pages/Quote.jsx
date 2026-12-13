@@ -29,11 +29,14 @@ export default function Quote() {
         getInstitutional(code),
         getChipHistory(code, 40),
       ]);
-      if (q.status === "fulfilled") setQuote(q.value);
-      else setError(`查無資料: ${code}`);
-      if (k.status === "fulfilled") setKline(k.value.slice(-60));
-      if (i.status === "fulfilled") setInst(i.value);
-      if (c.status === "fulfilled") setChips(c.value);
+      // 查不到的一律清空，不留上一檔的資料
+      const got = (r, empty) => (r.status === "fulfilled" && r.value ? r.value : empty);
+      setQuote(got(q, null));
+      setKline(got(k, []).slice(-60));
+      setInst(got(i, null));
+      setChips(got(c, []));
+      const lost = [[q, "報價"], [k, "歷史股價"], [i, "三大法人"]].filter(([r]) => r.status !== "fulfilled").map(([, n]) => n);
+      if (lost.length) setError(`${code} 目前查不到：${lost.join("、")}`);
     } finally {
       setLoading(false);
     }
@@ -103,7 +106,7 @@ export default function Quote() {
           </Card>
 
           {/* Institutional */}
-          <Card title="三大法人（今日）">
+          <Card title="三大法人（最近一日）">
             {inst ? (
               <div className="space-y-2 text-sm">
                 {[
@@ -122,7 +125,7 @@ export default function Quote() {
                 <div className="text-terminal-muted text-xs mt-2">{inst.date}</div>
               </div>
             ) : (
-              <div className="text-terminal-muted text-sm">搜尋後顯示</div>
+              <div className="text-terminal-muted text-sm">沒有資料</div>
             )}
           </Card>
         </div>

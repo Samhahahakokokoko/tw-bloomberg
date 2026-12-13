@@ -224,7 +224,7 @@ def test_impossible_timestamps_are_rejected():
 def test_conclusions_may_not_carry_figures():
     for ok in ("萬一跌破就停手", "千萬不要追高", "大陸與零售數據一致轉弱，參考第四季財報", "三大法人若一起賣，先退一步", "先等指數站回 20 日線", "觀察 3 天", "外資態度一致", "半導體先看下半年訂單"):
         assert ac.no_figures(ok), ok
-    for bad in ("外資賣超 80 億", "外資賣超八十億", "跌破 39,424", "跌五成", "上漲 3%", "看１２３", "預估上漲三個百分點", "300月營收", "上看壹萬點", "看三百", "翻倍", "上看萬八", "挑戰千二", "守住萬一", "目標十七", "看二零二五", "上看一一", "上看①", "目標Ⅷ", "十分之一機會", "看參萬", "萬一點", "目標 500日高", "萬一 點", "每股 30日圓", "每股 30 日 圓", "每股 30 日 圆", "每股 30 日 円", "目標價 30 日¥", "預估漲幅半成", "漲幾成", "股價腰斬", "預估漲幅半個基點", "三個基點"):
+    for bad in ("外資賣超 80 億", "外資賣超八十億", "跌破 39,424", "跌五成", "上漲 3%", "看１２３", "預估上漲三個百分點", "300月營收", "上看壹萬點", "看三百", "翻倍", "上看萬八", "挑戰千二", "守住萬一", "目標十七", "看二零二五", "上看一一", "上看①", "目標Ⅷ", "十分之一機會", "看參萬", "萬一點", "目標 500日高", "萬一 點", "每股 30日圓", "每股 30 日 圓", "每股 30 日 圆", "每股 30 日 円", "目標價 30 日¥", "預估漲幅半成", "漲幾成", "股價腰斬", "預估漲幅半個基點", "三個基點", "預估獲利倍增"):
         assert not ac.no_figures(bad), bad
 
 
@@ -1122,7 +1122,9 @@ def test_scan_of_one_market_says_so_and_is_not_pushed(monkeypatch):
         monkeypatch.setattr(m, k, v)
     d = go(ms.run_market_scan())
     assert d["markets"] == "上市" and "收盤，上市）" in ms.format_scan_report(d)
-    box[0]["Date"] = roc
+    box[0].update(Date=roc, Change="--")      # 有今天的列但不能用，也不算有上櫃
+    assert go(ms.run_market_scan())["markets"] == "上市"
+    box[0]["Change"] = "1"
     assert go(ms.run_market_scan())["markets"] == "上市＋上櫃"
 
 
@@ -1135,3 +1137,43 @@ def test_data_endpoints_say_unavailable_instead_of_empty(monkeypatch):
     for job in (routes.get_kline("2330", None), routes.market_overview(), routes.list_stocks(), routes.get_institutional("2330")):
         with pytest.raises(sp.NoRealData):
             go(job)
+
+
+def test_diary_contrarian_and_digest_say_unknown_without_data(monkeypatch):
+    from backend.services import contrarian_service as cs, diary_service as ds, market_sentiment as ms, report_screener as rs, twse_service as tw, watchlist_monitor as wm
+
+    async def none(*a): return {}
+    async def boom(): raise sp.NoRealData("x")
+    for m, k, v in ((tw, "fetch_market_overview", none), (ms, "get_sentiment_score", boom), (rs, "_fetch_rt_cache", none)):
+        monkeypatch.setattr(m, k, v)
+    t = go(ds.generate_diary())
+    assert "成倉" not in t and "不給倉位方向" in t
+    real = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **k: real(transport=httpx.MockTransport(lambda r: httpx.Response(500))))
+    with pytest.raises(sp.NoRealData):
+        go(cs._fetch_contrarian())
+    row = dict(code="1", name="甲", price=0, as_of="", is_today=False, change_pct=None, rsi=None, signal="查無報價", signal_icon="", detail="", sl_triggered=False, tp_triggered=False)
+    assert "上漲 0" not in wm.format_watchlist_report("u", [row])
+
+
+def test_scores_without_sources_refuse_or_skip_the_missing_part(monkeypatch):
+    import asyncio as a
+    from backend.services import (catalyst_service as cat, factor_model_service as fm, feargreed_service as fg, health_service as hs, short_tracker_service as st,
+                                  smart_money_stock_service as sm, stock_rating_service as sr, timeline_service as tl, why_service as why)
+    real = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **k: real(transport=httpx.MockTransport(lambda r: httpx.Response(500))))
+
+    async def boom(*_): raise sp.NoRealData("x")
+    for n in ("_tech_score", "_chip_score", "_valuation_score"):
+        monkeypatch.setattr(hs, n, boom)
+    for job in (st.get_short_tracker(), sr.get_stock_rating("1"), fm.get_factor_score("1"), sm.get_smart_money("1"), tl._fetch_timeline("2330"), fg._fetch_feargreed(), hs.check_stock_health("1")):
+        with pytest.raises(sp.NoRealData):
+            a.run(job)
+    with pytest.raises(sp.NoRealData):
+        cat._build_catalyst("1234")
+    assert why._total(80, None, 80, None) == 80
+
+    async def ok(*_): return 80.0, {}
+    monkeypatch.setattr(hs, "_tech_score", ok)
+    r = a.run(hs.check_stock_health("1"))
+    assert r["overall_score"] == 80 and r["scores"]["chip"] is None

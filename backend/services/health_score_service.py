@@ -145,7 +145,8 @@ def get_stock_health_score_sync(code: str) -> str:
     # ── 3. 籌碼面分數 (30%) ────────────────────────────────────────────────────
     f_net = 0
     t_net = 0
-    chip_s = 50  # 預設中性
+    seen = False
+    chip_s = None      # 查不到就不計分
     try:
         start_40 = (date.today() - timedelta(days=40)).strftime("%Y-%m-%d")
         params = {
@@ -176,9 +177,12 @@ def get_stock_health_score_sync(code: str) -> str:
                     net  = (buy - sell) // 1000  # 股 → 張
                     if name in ("Foreign_Investor", "Foreign_Dealer_Self"):
                         f_net += net
+                        seen = True
                     elif name == "Investment_Trust":
                         t_net += net
 
+        if not seen:
+            raise ValueError("no institutional rows")
         # 外資分數
         if f_net > 5000:
             f_s = 85
@@ -221,8 +225,7 @@ def get_stock_health_score_sync(code: str) -> str:
         logger.warning(f"[health_score] trend {code}: {e}")
 
     # ── 5. 新聞情緒分數 (20%) ─────────────────────────────────────────────────
-    news_s = 50
-    news_label = "中性"
+    news_s = None      # 沒有 AI 讀過就不計分
     try:
         import re
         news_resp = requests.get(
@@ -257,7 +260,7 @@ def get_stock_health_score_sync(code: str) -> str:
                     max_tokens=10,
                     messages=[{"role": "user", "content": prompt}],
                 )
-                raw_score = (msg.content[0].text if msg.content else "50").strip()
+                raw_score = (msg.content[0].text if msg.content else "").strip()
                 # 解析整數並夾限 0-100
                 import re as _re
                 digits = _re.findall(r"\d+", raw_score)
@@ -270,9 +273,11 @@ def get_stock_health_score_sync(code: str) -> str:
             logger.warning(f"[health_score] Anthropic credit 耗盡")
         else:
             logger.warning(f"[health_score] news score {code}: {e}")
-        news_s = 50
+        news_s = None
 
-    if news_s >= 70:
+    if news_s is None:
+        news_label = "沒有資料"
+    elif news_s >= 70:
         news_label = "正面"
     elif news_s >= 45:
         news_label = "中性"
@@ -280,7 +285,8 @@ def get_stock_health_score_sync(code: str) -> str:
         news_label = "負面"
 
     # ── 6. 加權總分 ───────────────────────────────────────────────────────────
-    total = round(tech_s * 0.3 + chip_s * 0.3 + trend_s * 0.2 + news_s * 0.2)
+    parts = [(s, w) for s, w in ((tech_s, 0.3), (chip_s, 0.3), (trend_s, 0.2), (news_s, 0.2)) if s is not None]
+    total = round(sum(s * w for s, w in parts) / sum(w for _, w in parts))      # 沒有的資料不當成 50 分
 
     # 評級
     if total >= 80:
@@ -299,21 +305,25 @@ def get_stock_health_score_sync(code: str) -> str:
     macd_arrow = "↑" if macd_rising else "↓"
 
     # ── 7. 優缺點判斷 ─────────────────────────────────────────────────────────
-    if chip_s >= 70:
+    if chip_s is not None and chip_s >= 70:
         pros = "✅ 強勢籌碼支撐"
     elif trend_s >= 65:
         pros = "✅ 趨勢向上一致"
+    elif 30 <= rsi <= 70:
+        pros = "✅ RSI 沒有過熱或超賣"
     else:
-        pros = "✅ RSI 健康區間"
+        pros = "沒有特別突出的優點"
 
-    if chip_s < 50:
+    if chip_s is not None and chip_s < 50:
         cons = "⚠️ 籌碼偏弱"
     elif trend_s < 50:
         cons = "⚠️ 趨勢偏弱"
-    elif news_s < 40:
+    elif news_s is not None and news_s < 40:
         cons = "⚠️ 新聞偏負面"
+    elif tech_s < 50:
+        cons = "⚠️ 技術面偏弱"
     else:
-        cons = "⚠️ 技術面轉弱"
+        cons = "沒有特別突出的缺點"
 
     return (
         f"💊 {code} 健康評分\n"
@@ -324,13 +334,10 @@ def get_stock_health_score_sync(code: str) -> str:
         f"──────────────────────────\n"
         f"📊 技術面 (30%)：{tech_s} 分\n"
         f"   └ RSI={rsi:.1f}, MACD={macd_arrow}, {ma_label}\n"
-        f"🏦 籌碼面 (30%)：{chip_s} 分\n"
-        f"   └ 外資{'買' if f_net > 0 else '賣'}{abs(f_net):,}張，"
-        f"投信{'買' if t_net > 0 else '賣'}{abs(t_net):,}張\n"
+        + (f"🏦 籌碼面 (30%)：{chip_s} 分\n   └ 近 40 天外資{'買' if f_net > 0 else '賣'}{abs(f_net):,}張，投信{'買' if t_net > 0 else '賣'}{abs(t_net):,}張\n" if chip_s is not None else "🏦 籌碼面：沒有資料，不計分\n") +
         f"📈 趨勢   (20%)：{trend_s} 分\n"
         f"   └ 5日{r5:+.1f}% / 20日{r20:+.1f}% / 60日{r60:+.1f}%\n"
-        f"📰 新聞   (20%)：{news_s} 分\n"
-        f"   └ {news_label}新聞情緒\n"
+        + (f"📰 新聞   (20%)：{news_s} 分\n   └ {news_label}新聞情緒\n" if news_s is not None else "📰 新聞：沒有資料，不計分\n") +
         f"──────────────────────────\n"
         f"{pros}\n"
         f"{cons}"

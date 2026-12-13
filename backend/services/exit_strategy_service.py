@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import time
 from loguru import logger
+from ..utils.source_policy import no_data
 import asyncio
 import math
 
@@ -82,7 +83,7 @@ async def _get_quote(code: str) -> dict:
 
 def _calc_atr(hist: list, n: int = 14) -> float:
     if len(hist) < n + 1:
-        return hist[-1]["close"] * 0.02 if hist else 1.0
+        no_data("停利停損價位（歷史股價太短）")
     trs = []
     for i in range(1, len(hist)):
         h  = hist[i]["high"]
@@ -95,7 +96,7 @@ def _calc_atr(hist: list, n: int = 14) -> float:
 
 def _calc_exit_levels(hist: list, price: float) -> dict:
     if not hist or price <= 0:
-        return _fallback_levels(price)
+        no_data("停利停損價位（歷史股價）")
 
     atr    = _calc_atr(hist)
     closes = [b["close"] for b in hist]
@@ -139,29 +140,6 @@ def _calc_exit_levels(hist: list, price: float) -> dict:
         "target3":    target3,
         "exit_plan":  exit_plan,
         "rr_ratio":   rr,
-    }
-
-
-def _fallback_levels(price: float) -> dict:
-    if price <= 0:
-        price = 100.0
-    atr = price * 0.025
-    return {
-        "atr":        round(atr, 2),
-        "ma20":       round(price * 0.97, 1),
-        "ma60":       round(price * 0.93, 1),
-        "recent_high":round(price * 1.08, 1),
-        "trail_stop": round(price - 2 * atr, 1),
-        "hard_stop":  round(price - 3 * atr, 1),
-        "target1":    round(price + 1.5 * atr, 1),
-        "target2":    round(price + 3.0 * atr, 1),
-        "target3":    round(price + 5.0 * atr, 1),
-        "exit_plan": [
-            {"price": round(price + 1.5 * atr, 1), "pct": 30, "note": "首批停利"},
-            {"price": round(price + 3.0 * atr, 1), "pct": 50, "note": "主力停利"},
-            {"price": round(price + 5.0 * atr, 1), "pct": 20, "note": "強勢留倉"},
-        ],
-        "rr_ratio": round(3 * atr / (2 * atr), 2),
     }
 
 

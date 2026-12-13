@@ -51,7 +51,6 @@ async def _do_scan() -> dict:
     from .twse_service import _change, lots
     day = max((_iso_day(s.get("Date")) for s in all_raw), default="")
     all_raw = [s for s in all_raw if _iso_day(s.get("Date")) == day]      # 只排同一天
-    has = [n for n, k in (("上市", "Code"), ("上櫃", "SecuritiesCompanyCode")) if any(s.get(k) for s in all_raw)]
 
     def calc_chg_pct(item):
         return _change(item.get("ClosingPrice") or item.get("Close"), item.get("Change")).get("change_pct")
@@ -76,6 +75,7 @@ async def _do_scan() -> dict:
             "chg_pct":  chg_pct,
             "volume":   volume,
             "price":    price,
+            "market":   "上櫃" if s.get("SecuritiesCompanyCode") else "上市",
         })
 
     if not stocks_with_data:
@@ -88,7 +88,7 @@ async def _do_scan() -> dict:
         "gainers": gainers,
         "volume":  by_vol,
         "date":    day,
-        "markets": "＋".join(has),
+        "markets": "＋".join(m for m in ("上市", "上櫃") if any(s["market"] == m for s in stocks_with_data)),      # 只算真的排進來的
         "ts":      time.strftime("%H:%M"),
     }
 

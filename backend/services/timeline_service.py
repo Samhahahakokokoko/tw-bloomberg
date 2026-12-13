@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 from datetime import datetime, timedelta
 from loguru import logger
+from ..utils.source_policy import no_data
 
 _cache: dict = {}
 _cache_ts: dict = {}
@@ -18,33 +19,6 @@ _EVENT_TYPES = {
     "filing":   {"icon": "📋", "label": "重大申報"},
     "price":    {"icon": "📊", "label": "重要價位"},
 }
-
-# 已知固定事件（財報季）
-_KNOWN_EVENTS: dict[str, list[dict]] = {
-    "2330": [
-        {"type": "eps",      "date": "2026-04-17", "title": "2026Q1 財報優於預期", "detail": "EPS 13.5元，YoY+25%"},
-        {"type": "analyst",  "date": "2026-04-18", "title": "摩根士丹利上調目標價", "detail": "目標價調升至 1200 元，評級 Overweight"},
-        {"type": "dividend", "date": "2026-03-20", "title": "除息 3.5元", "detail": "現金股利 3.5 元，填息天數追蹤中"},
-        {"type": "news",     "date": "2026-05-10", "title": "CoWoS 擴產計畫", "detail": "宣布 2026 年 CoWoS 產能倍增，AI 晶片需求強勁"},
-        {"type": "price",    "date": "2026-06-01", "title": "突破歷史新高 1050 元", "detail": "成交量放大至 5 萬張，法人大幅買超"},
-    ],
-    "2317": [
-        {"type": "eps",      "date": "2026-04-25", "title": "2026Q1 財報符合預期", "detail": "EPS 2.8元，AI 伺服器訂單貢獻顯著"},
-        {"type": "news",     "date": "2026-05-15", "title": "GB200 訂單報導", "detail": "傳獲 Nvidia GB200 伺服器組裝大單"},
-        {"type": "analyst",  "date": "2026-05-20", "title": "花旗上調目標價", "detail": "目標價 230 元，評級 Buy"},
-    ],
-    "2454": [
-        {"type": "eps",      "date": "2026-04-30", "title": "2026Q1 財報超預期", "detail": "EPS 45元，手機晶片出貨量創新高"},
-        {"type": "news",     "date": "2026-05-05", "title": "天璣系列銷售強勁", "detail": "Q1 手機晶片市佔率提升至 38%"},
-        {"type": "analyst",  "date": "2026-05-22", "title": "瑞銀維持買入評級", "detail": "目標價 1400 元，AI 端側需求強勁"},
-    ],
-}
-
-_DEFAULT_EVENTS = [
-    {"type": "news",    "date": None, "title": "法人買超連續5日", "detail": "外資持續買超，累計逾1萬張"},
-    {"type": "analyst", "date": None, "title": "分析師評級維持買入", "detail": "多家機構維持正面評級"},
-]
-
 
 async def get_timeline(code: str) -> dict:
     key = code.upper()
@@ -118,16 +92,9 @@ async def _fetch_timeline(code: str) -> dict:
         logger.debug(f"[timeline] news fetch {code}: {e}")
 
     # 合併事件
-    known = _KNOWN_EVENTS.get(code, [])
-    all_events = known + price_events + news_events
-
-    # 補充預設事件（若事件太少）
-    if len(all_events) < 3:
-        today = datetime.now()
-        for i, ev in enumerate(_DEFAULT_EVENTS):
-            ev2 = dict(ev)
-            ev2["date"] = (today - timedelta(days=10 + i * 7)).strftime("%Y-%m-%d")
-            all_events.append(ev2)
+    all_events = price_events + news_events      # 只列抓得到的，不補寫死的新聞或目標價
+    if not price_now:
+        no_data(f"{code} 事件時間軸")
 
     # 填充缺少日期的事件
     today_str = datetime.now().strftime("%Y-%m-%d")
@@ -195,7 +162,7 @@ def format_timeline_report(data: dict, code: str) -> str:
 
     lines += [
         "─" * 28,
-        "🤖 AI 事件解讀",
+        "📋 小結",
         _gen_timeline_verdict(data),
         "",
         f"輸入 /stress {code} 壓力測試 | /scorecard2 {code} 評分卡",

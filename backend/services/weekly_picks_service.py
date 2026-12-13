@@ -95,7 +95,7 @@ async def _fetch_weekly_picks() -> dict:
         [v for v in valid if v["week_ret"] > 3 and v["vol_ratio"] > 1.5],
         key=lambda x: x["momentum"], reverse=True
     )
-    dark_horse = dark_horses[0] if dark_horses else sorted_by_ret[3] if len(sorted_by_ret) > 3 else None
+    dark_horse = dark_horses[0] if dark_horses else None
 
     # 地雷股（跌最多）
     bottom3    = sorted(valid, key=lambda x: x["week_ret"])
@@ -105,9 +105,6 @@ async def _fetch_weekly_picks() -> dict:
     avg_ret    = sum(v["week_ret"] for v in valid) / len(valid)
     bull_count = sum(1 for v in valid if v["week_ret"] > 0)
     bear_count = sum(1 for v in valid if v["week_ret"] < 0)
-
-    # 下週重要事件
-    next_events = _get_next_week_events()
 
     return {
         "week":         _get_week_key(),
@@ -119,34 +116,8 @@ async def _fetch_weekly_picks() -> dict:
         "bull_count":   bull_count,
         "bear_count":   bear_count,
         "total":        len(valid),
-        "next_events":  next_events,
         "updated_at":   datetime.now().strftime("%Y-%m-%d %H:%M"),
     }
-
-
-def _get_next_week_events() -> list[dict]:
-    today     = date.today()
-    next_mon  = today + timedelta(days=(7 - today.weekday()))
-    next_fri  = next_mon + timedelta(days=4)
-    nmon_str  = next_mon.isoformat()
-    nfri_str  = next_fri.isoformat()
-
-    # 靜態事件庫（重要月週）
-    _EVENTS = [
-        {"date": "2026-07-17", "title": "台積電 Q2 法說會"},
-        {"date": "2026-07-23", "title": "Tesla Q2 財報"},
-        {"date": "2026-07-24", "title": "Alphabet Q2 財報"},
-        {"date": "2026-07-29", "title": "NVIDIA Q2 財報"},
-        {"date": "2026-07-30", "title": "Meta Q2 財報"},
-        {"date": "2026-08-01", "title": "Apple Q3 財報"},
-        {"date": "2026-08-05", "title": "廣達 Q2 法說會"},
-        {"date": "2026-08-07", "title": "鴻海 Q2 法說會"},
-        {"date": "2026-09-09", "title": "Apple 秋季發表會"},
-        {"date": "2026-07-01", "title": "Fed FOMC 利率決議"},
-        {"date": "2026-07-15", "title": "美國 CPI 公布"},
-    ]
-
-    return [e for e in _EVENTS if nmon_str <= e["date"] <= nfri_str]
 
 
 def format_weekly_picks_report(data: dict) -> str:
@@ -160,7 +131,6 @@ def format_weekly_picks_report(data: dict) -> str:
     bull    = data.get("bull_count", 0)
     bear    = data.get("bear_count", 0)
     total   = data.get("total", 0)
-    events  = data.get("next_events", [])
     updated = data.get("updated_at", "")
 
     mkt_icon = "📈" if avg_ret >= 0 else "📉"
@@ -171,54 +141,38 @@ def format_weekly_picks_report(data: dict) -> str:
         f"上漲 {bull} 檔 / 下跌 {bear} 檔",
         f"更新：{updated}",
         "",
-        "🏆 本週最值得關注 TOP 3：",
+        "🏆 追蹤清單本週漲幅前三名（只是漲最多，不是推薦）：",
         "",
     ]
 
-    analyses = [
-        "技術面突破壓力，籌碼面外資持續買超，基本面受惠 AI 題材",
-        "業績超預期，法人上調目標價，成交量顯著放大",
-        "產業趨勢明確，供應鏈訂單增溫，技術形態築底完成",
-    ]
     for i, s in enumerate(top3):
         icon = ["🥇", "🥈", "🥉"][i]
-        analysis = analyses[i] if i < len(analyses) else "週線強勢，量能配合"
         lines += [
             f"  {icon} {s['name']}（{s['code']}）",
             f"     本週：{s['week_ret']:+.1f}%  量比：{s['vol_ratio']:.1f}x  現價：{s['price']:.1f}",
-            f"     亮點：{analysis}",
             "",
         ]
 
     if horse:
         lines += [
-            "🐎 本週最大黑馬（意外強勢）：",
+            "🐎 漲幅與量能都高：",
             f"  {horse['name']}（{horse['code']}）",
             f"  本週漲幅：{horse['week_ret']:+.1f}%  量比：{horse['vol_ratio']:.1f}x",
-            "  成交量大幅放大，動能轉強，值得持續觀察",
-            "",
+                        "",
         ]
 
     if mine:
         lines += [
-            "💣 本週最大地雷（意外重挫）：",
+            "💣 本週跌最多：",
             f"  {mine['name']}（{mine['code']}）",
             f"  本週跌幅：{mine['week_ret']:+.1f}%",
             "  需確認利空是否已充分反映，未確認前勿輕易接刀",
             "",
         ]
 
-    if events:
-        lines += ["─" * 20, "📅 下週重要事件："]
-        for ev in events:
-            lines.append(f"  • {ev['date']}  {ev['title']}")
-        lines.append("")
-    else:
-        lines += ["📅 下週無重大已知事件，關注突發消息", ""]
-
     lines += [
         "─" * 28,
-        "🤖 AI 選股邏輯說明",
+        "📋 怎麼看",
         _gen_picks_verdict(data),
         "",
         "輸入 /screener 選股 | /index 台灣50 | /feargreed 恐慌指數",
@@ -232,15 +186,7 @@ def _gen_picks_verdict(data: dict) -> str:
     bear    = data.get("bear_count", 0)
     top3    = data.get("top3_picks", [])
 
-    if avg_ret > 2 and bull > bear * 2:
-        return (f"本週多頭格局明確（{bull}漲/{bear}跌，平均+{avg_ret:.1f}%），"
-                f"精選標的以強勢股為主，策略是追強不追弱，沿著趨勢方向操作。")
-    elif avg_ret < -2:
-        return (f"本週市場承壓（平均{avg_ret:.1f}%），即便強勢股也受牽連。"
-                f"TOP 3 相對大盤表現較佳，但建議等待盤面穩定後再加碼，謹慎操作。")
-    else:
-        return (f"本週市場震盪（平均{avg_ret:+.1f}%），個股分化。"
-                f"精選標的均有量能配合的技術突破，顯示主力選擇性布局，適合精選操作。")
+    return f"追蹤清單本週 {bull} 漲 {bear} 跌，平均 {avg_ret:+.1f}%。名單只按漲跌和成交量排序，沒有看基本面或法人。"
 
 
 async def push_weekly_picks() -> bool:

@@ -120,11 +120,12 @@ def format_watchlist_report(uid: str, results: list[dict]) -> str:
     # 依漲跌幅由高到低排序，方便一眼看出今日強弱
     sorted_results = sorted(results, key=lambda r: r.get("change_pct", 0) or 0, reverse=True)
     up_cnt   = sum(1 for r in results if (r.get("change_pct") or 0) > 0)
+    unknown  = sum(1 for r in results if r.get("change_pct") is None)
     down_cnt = sum(1 for r in results if (r.get("change_pct") or 0) < 0)
 
     lines = [
         f"👁️ 自選股日報 {today}（{len(results)} 檔）",
-        f"📈 上漲 {up_cnt}  📉 下跌 {down_cnt}  ─ 依漲跌排序",
+        (f"📈 上漲 {up_cnt}  📉 下跌 {down_cnt}" + (f"  漲跌不明 {unknown}" if unknown else "") + "  ─ 依漲跌排序") if unknown < len(results) else "目前查不到任何一檔的漲跌",
         "─" * 22,
     ]
     for r in sorted_results:

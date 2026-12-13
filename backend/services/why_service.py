@@ -134,6 +134,12 @@ async def get_sentiment_why() -> str:
 
 # ── /why {code} ───────────────────────────────────────────────────────────────
 
+def _total(tech, chip, trend, news) -> int:
+    """加權平均；沒有的資料不當成 50 分。"""
+    parts = [(s, w) for s, w in ((tech, 0.3), (chip, 0.3), (trend, 0.2), (news, 0.2)) if s is not None]
+    return round(sum(s * w for s, w in parts) / sum(w for _, w in parts))
+
+
 def _get_stock_detail_sync(code: str) -> dict:
     """同步執行健康評分，回傳所有中間值供透明度展示"""
     import requests
@@ -202,9 +208,8 @@ def _get_stock_detail_sync(code: str) -> dict:
     # 3. 籌碼面 (30%)
     f_net = 0
     t_net = 0
-    f_s = 50
-    t_s = 50
-    chip_s = 50
+    f_s = t_s = chip_s = None      # 查不到就不計分
+    seen = False
     try:
         start_40 = (date.today() - timedelta(days=40)).strftime("%Y-%m-%d")
         params: dict = {
@@ -229,8 +234,11 @@ def _get_stock_detail_sync(code: str) -> dict:
                     net = (buy - sell) // 1000
                     if name in ("Foreign_Investor", "Foreign_Dealer_Self"):
                         f_net += net
+                        seen = True
                     elif name == "Investment_Trust":
                         t_net += net
+        if not seen:
+            raise ValueError("no institutional rows")
         f_s = 85 if f_net > 5000 else (70 if f_net > 0 else (35 if f_net > -5000 else 15))
         t_s = 90 if t_net > 1000 else (70 if t_net > 0 else (40 if t_net > -500 else 20))
         chip_s = round((f_s + t_s) / 2)
@@ -254,8 +262,8 @@ def _get_stock_detail_sync(code: str) -> dict:
         logger.warning(f"[why_stock] trend {code}: {e}")
 
     # 5. 新聞 (20%)
-    news_s = 50
-    news_label = "中性"
+    news_s = None      # 沒有 AI 讀過就不計分
+    news_label = "沒有資料"
     news_titles: list[str] = []
     try:
         import re as _re
@@ -291,12 +299,14 @@ def _get_stock_detail_sync(code: str) -> dict:
                     max_tokens=10,
                     messages=[{"role": "user", "content": prompt}],
                 )
-                raw = (msg.content[0].text if msg.content else "50").strip()
+                raw = (msg.content[0].text if msg.content else "").strip()
                 digits = _re.findall(r"\d+", raw)
                 if digits:
                     news_s = max(0, min(100, int(digits[0])))
 
-        if news_s >= 70:
+        if news_s is None:
+            pass
+        elif news_s >= 70:
             news_label = "正面"
         elif news_s >= 45:
             news_label = "中性"
@@ -306,7 +316,7 @@ def _get_stock_detail_sync(code: str) -> dict:
         logger.warning(f"[why_stock] news {code}: {e}")
 
     # 6. 總分
-    total = round(tech_s * 0.3 + chip_s * 0.3 + trend_s * 0.2 + news_s * 0.2)
+    total = _total(tech_s, chip_s, trend_s, news_s)
 
     result.update({
         "price": current_close,
@@ -336,18 +346,18 @@ def _counter_factual(d: dict) -> list[str]:
     news_s = d["news_s"]
 
     # Priority 1: flip foreign net direction
-    if d["f_net"] > 0:
+    if chip_s is not None and d["f_net"] > 0:
         new_f_s = 15
         new_chip_s = round((new_f_s + d["t_s"]) / 2)
-        new_total = round(tech_s * 0.3 + new_chip_s * 0.3 + trend_s * 0.2 + news_s * 0.2)
+        new_total = _total(tech_s, new_chip_s, trend_s, news_s)
         return [
             f"若外資轉賣超 >5000張",
             f"籌碼分 {chip_s}→{new_chip_s}，總分 {total}→{new_total}（{new_total - total:+d}）",
         ]
-    if d["f_net"] < -5000:
+    if chip_s is not None and d["f_net"] < -5000:
         new_f_s = 85
         new_chip_s = round((new_f_s + d["t_s"]) / 2)
-        new_total = round(tech_s * 0.3 + new_chip_s * 0.3 + trend_s * 0.2 + news_s * 0.2)
+        new_total = _total(tech_s, new_chip_s, trend_s, news_s)
         return [
             f"若外資轉買超 >5000張",
             f"籌碼分 {chip_s}→{new_chip_s}，總分 {total}→{new_total}（{new_total - total:+d}）",
@@ -357,7 +367,7 @@ def _counter_factual(d: dict) -> list[str]:
     if d["rsi"] > 70:
         new_rsi_s = 75
         new_tech_s = round((new_rsi_s + d["macd_s"] + d["ma_s"]) / 3)
-        new_total = round(new_tech_s * 0.3 + chip_s * 0.3 + trend_s * 0.2 + news_s * 0.2)
+        new_total = _total(new_tech_s, chip_s, trend_s, news_s)
         return [
             f"若RSI回落 60以下（超買解除）",
             f"技術分 {tech_s}→{new_tech_s}，總分 {total}→{new_total}（{new_total - total:+d}）",
@@ -365,7 +375,7 @@ def _counter_factual(d: dict) -> list[str]:
     if d["rsi"] < 30:
         new_rsi_s = 75
         new_tech_s = round((new_rsi_s + d["macd_s"] + d["ma_s"]) / 3)
-        new_total = round(new_tech_s * 0.3 + chip_s * 0.3 + trend_s * 0.2 + news_s * 0.2)
+        new_total = _total(new_tech_s, chip_s, trend_s, news_s)
         return [
             f"若RSI回升至健康區（30~60）",
             f"技術分 {tech_s}→{new_tech_s}，總分 {total}→{new_total}（{new_total - total:+d}）",
@@ -375,7 +385,7 @@ def _counter_factual(d: dict) -> list[str]:
     if d["macd_rising"] and d["macd_diff"] > 0:
         new_macd_s = 20
         new_tech_s = round((d["rsi_s"] + new_macd_s + d["ma_s"]) / 3)
-        new_total = round(new_tech_s * 0.3 + chip_s * 0.3 + trend_s * 0.2 + news_s * 0.2)
+        new_total = _total(new_tech_s, chip_s, trend_s, news_s)
         return [
             f"若MACD死叉向下",
             f"技術分 {tech_s}→{new_tech_s}，總分 {total}→{new_total}（{new_total - total:+d}）",
@@ -383,7 +393,7 @@ def _counter_factual(d: dict) -> list[str]:
     if not d["macd_rising"] and d["macd_diff"] < 0:
         new_macd_s = 85
         new_tech_s = round((d["rsi_s"] + new_macd_s + d["ma_s"]) / 3)
-        new_total = round(new_tech_s * 0.3 + chip_s * 0.3 + trend_s * 0.2 + news_s * 0.2)
+        new_total = _total(new_tech_s, chip_s, trend_s, news_s)
         return [
             f"若MACD金叉翻正",
             f"技術分 {tech_s}→{new_tech_s}，總分 {total}→{new_total}（{new_total - total:+d}）",
@@ -418,13 +428,12 @@ def _format_stock_why(d: dict) -> str:
         f"  RSI {d['rsi']:.1f}（{d['rsi_label']}，{d['rsi_s']}分）",
         f"  MACD {macd_arrow}（{d['macd_label']}，{d['macd_s']}分）",
         f"  均線{d['ma_label']}（{d['ma_s']}分）",
-        f"🏦 籌碼面(30%)：{d['chip_s']}分",
-        f"  外資{f_dir} {abs(d['f_net']):,}張（{d['f_s']}分）",
-        f"  投信{t_dir} {abs(d['t_net']):,}張（{d['t_s']}分）",
+        *([f"🏦 籌碼面(30%)：{d['chip_s']}分", f"  外資{f_dir} {abs(d['f_net']):,}張（{d['f_s']}分）",
+           f"  投信{t_dir} {abs(d['t_net']):,}張（{d['t_s']}分）"] if d["chip_s"] is not None else ["🏦 籌碼面：沒有資料，不計分"]),
         f"📈 趨勢(20%)：{d['trend_s']}分",
         f"  5日{d['r5']:+.1f}% 20日{d['r20']:+.1f}% 60日{d['r60']:+.1f}%",
         f"  {d['positive_count']}/3項正報酬",
-        f"📰 新聞(20%)：{d['news_s']}分（{d['news_label']}）",
+        f"📰 新聞(20%)：{d['news_s']}分（{d['news_label']}）" if d["news_s"] is not None else "📰 新聞：沒有資料，不計分",
         "─" * 18,
         f"加權總分：{total}/100  {rating}",
     ]

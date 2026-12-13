@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import time
 from loguru import logger
+from ..utils.source_policy import no_data
 import asyncio
 
 _cache: dict = {}
@@ -41,6 +42,8 @@ async def _calc_main_cost(code: str) -> dict:
     closes  = [float(k.get("close", 0) or 0) for k in kline60]
     volumes = [float(k.get("volume", 0) or 0) for k in kline60]
 
+    if current_price <= 0 or len(closes) < 20:
+        no_data(f"{code} 成本估算（股價）")
     cost_zone_low, cost_zone_high, vwap = _vwap_cost(closes, volumes)
     trend  = _cost_trend(closes, volumes)
     action = _predict_action(current_price, cost_zone_low, cost_zone_high, trend, quote)

@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import time
 from loguru import logger
+from ..utils.source_policy import no_data
 
 _cache: dict = {}
 _cache_ts: dict = {}
@@ -82,7 +83,7 @@ async def _score_vix() -> tuple[int, float | None, str]:
     """VIX score — 20 points max. Lower VIX = greed."""
     vix = await _fetch_yahoo_last_close("^VIX")
     if vix is None:
-        return 10, None, "無法取得"
+        return None, None, "沒有資料"
     if vix < 15:
         pts = 20
         label = f"{vix:.1f}（極低恐慌）"
@@ -112,7 +113,7 @@ async def _score_pcr() -> tuple[int, float | None, str]:
         logger.debug(f"feargreed pcr import failed: {e}")
 
     if pcr_val is None:
-        return 10, None, "無法取得"
+        return None, None, "沒有資料"
 
     if pcr_val > 1.2:
         pts = 0
@@ -139,14 +140,8 @@ async def _score_margin() -> tuple[int, float | None, str]:
     except Exception as e:
         pass
 
-    if margin_ratio is None:
-        # proxy: use ^TWII 20-day return as rough sentiment proxy
-        closes = await _fetch_yahoo_closes("^TWII", range_="1mo", interval="1d")
-        if len(closes) >= 5:
-            ret = (closes[-1] - closes[-5]) / closes[-5] * 100 if closes[-5] > 0 else 0
-            margin_ratio = min(max(50 + ret * 5, 0), 100)  # normalize roughly
-        else:
-            margin_ratio = 50.0
+    if margin_ratio is None:      # 以前拿大盤漲跌冒充融資水位
+        return None, None, "沒有資料"
 
     if margin_ratio > 80:
         pts = 20
@@ -167,7 +162,7 @@ async def _score_twii_momentum() -> tuple[int, float | None, str]:
     """大戶比例 proxy via TWII 5-day momentum — 20 points max."""
     closes = await _fetch_yahoo_closes("^TWII", range_="10d", interval="1d")
     if len(closes) < 5:
-        return 10, None, "無法取得"
+        return None, None, "沒有資料"
     change = (closes[-1] - closes[-5]) / closes[-5] * 100 if closes[-5] > 0 else 0.0
     if change > 3:
         pts = 20
@@ -204,16 +199,8 @@ async def _score_adr() -> tuple[int, float | None, str]:
     except Exception as e:
         logger.debug(f"feargreed adr import failed: {e}")
 
-    if premium is None:
-        # fallback: fetch TSM vs 2330.TW directly
-        tsm = await _fetch_yahoo_last_close("TSM")
-        tw = await _fetch_yahoo_last_close("2330.TW")
-        usd_twd = 32.0
-        if tsm and tw:
-            tsm_twd = tsm * usd_twd
-            premium = (tsm_twd - tw) / tw * 100 if tw > 0 else 0.0
-        else:
-            premium = 0.0
+    if premium is None:      # 以前用固定匯率、沒換算股數
+        return None, None, "沒有資料"
 
     if premium > 2:
         pts = 20
@@ -248,7 +235,7 @@ async def _fetch_feargreed() -> dict:
         return_exceptions=True,
     )
 
-    def safe(r, fallback=(10, None, "錯誤")):
+    def safe(r, fallback=(None, None, "沒有資料")):
         return r if isinstance(r, tuple) else fallback
 
     vix_pts, vix_val, vix_label = safe(results[0])
@@ -257,8 +244,10 @@ async def _fetch_feargreed() -> dict:
     twii_pts, twii_val, twii_label = safe(results[3])
     adr_pts, adr_val, adr_label = safe(results[4])
 
-    total = vix_pts + pcr_pts + margin_pts + twii_pts + adr_pts
-    total = max(0, min(100, total))
+    known = [p for p in (vix_pts, pcr_pts, margin_pts, twii_pts, adr_pts) if p is not None]
+    if len(known) < 3:
+        no_data("恐慌貪婪指數（五項至少要有三項）")
+    total = round(sum(known) / (20 * len(known)) * 100)      # 只算有資料的項目
 
     # Update rolling history
     _history.append(float(total))
@@ -274,12 +263,12 @@ async def _fetch_feargreed() -> dict:
     if total <= 20:
         bucket = "極度恐慌"
         recommendation = (
-            "極度恐慌通常是買點，歷史上在此區間買入報酬率較高，建議分批布局"
+            "市場極度恐慌，波動通常很大，不代表已經跌完；先顧好停損和部位大小"
         )
     elif total <= 40:
         bucket = "恐慌"
         recommendation = (
-            "市場偏恐慌，考慮逢低加碼績優股，但需設定停損"
+            "市場偏恐慌，先設好停損再考慮進場"
         )
     elif total <= 60:
         bucket = "中性"
@@ -294,7 +283,7 @@ async def _fetch_feargreed() -> dict:
     else:
         bucket = "極度貪婪"
         recommendation = (
-            "極度貪婪警示！歷史上此區間後市場易回調，建議獲利了結部分持股"
+            "市場極度樂觀，追高風險大"
         )
 
     return {
@@ -375,14 +364,17 @@ def format_feargreed_report(data: dict) -> str:
 
     for key, name in indicator_names.items():
         ind = indicators.get(key, {})
-        pts = ind.get("pts", 0)
+        pts = ind.get("pts")
+        if pts is None:
+            lines.append(f"  {name}: 沒有資料，不計分")
+            continue
         label = ind.get("label", "")
         bar = _indicator_bar(pts, 20, 10)
         lines.append(f"  {name}: [{bar}] {pts}/20  {label}")
 
     lines += [
         "",
-        f"💡 AI 建議：{recommendation}",
+        f"💡 怎麼看（固定規則）：{recommendation}",
     ]
 
     text = "\n".join(lines)

@@ -36,9 +36,9 @@ async def _calc_momentum() -> dict:
     top_1m = sorted(stocks, key=lambda x: x.get("ret_1m", 0), reverse=True)[:20]
     top_3m = sorted(stocks, key=lambda x: x.get("ret_3m", 0), reverse=True)[:20]
 
-    # 動能+籌碼篩選
+    # 動能篩選
     quality = [s for s in stocks
-               if s.get("momentum_score", 0) >= 60 and s.get("chip_ok", False)]
+               if s.get("momentum_score", 0) >= 60]
     quality = sorted(quality, key=lambda x: x.get("momentum_score", 0), reverse=True)[:10]
 
     outlook = _ai_summary(top_1m[:5], quality[:3])
@@ -73,16 +73,11 @@ async def _score_stock(code: str) -> dict:
         if accel > 2:  score += 10
         if 40 < rsi < 70: score += 5
         elif rsi > 80:   score -= 10
-        # 籌碼：外資
-        foreign = float(q.get("foreign_buy") or 0)
-        chip_ok = foreign >= 0
         return {
             "code": code, "name": q.get("name", code), "price": cur,
             "ret_1m": round(r1m, 2), "ret_3m": round(r3m, 2),
             "accel": round(accel, 2), "rsi": round(rsi, 1),
             "momentum_score": round(min(100, max(0, score)), 1),
-            "chip_ok": chip_ok,
-            "foreign": round(foreign),
         }
     except Exception as e:
         return {}
@@ -113,8 +108,8 @@ def _ai_summary(top5: list[dict], quality: list[dict]) -> str:
     q_names = ", ".join(s['code'] for s in quality[:3])
     return (
         f"近1月動能最強：{names}。"
-        f"動能強且籌碼健康標的：{q_names or '待確認'}。"
-        f"建議以動能強、RSI未超買、外資買超者為優先追蹤對象。"
+        f"動能分數較高：{q_names or '沒有'}。"
+        f"只看價格動能，沒有看法人或基本面。"
     )
 
 
@@ -124,7 +119,7 @@ def format_momentum_report(data: dict) -> str:
     top1m = data["top_1m"][:10]; top3m = data["top_3m"][:10]
     quality = data["quality"][:5]; outlook = data["outlook"]; ts = data["updated_at"]
 
-    lines = ["⚡ 全市場動能排行", "─" * 36, "", "🏆 近 1 個月報酬前 10 名", "─" * 32]
+    lines = ["⚡ 追蹤清單動能排行", "─" * 36, "", "🏆 近 1 個月報酬前 10 名", "─" * 32]
     for i, s in enumerate(top1m, 1):
         lines.append(f"{i:>2}. [{s['code']}] {s['name']:<6} {s['ret_1m']:>+6.1f}%  RSI{s['rsi']:>4.0f}")
 
@@ -133,10 +128,9 @@ def format_momentum_report(data: dict) -> str:
         lines.append(f"{i:>2}. [{s['code']}] {s['name']:<6} {s['ret_3m']:>+6.1f}%  加速{s['accel']:>+4.1f}%")
 
     if quality:
-        lines += ["", "✨ 動能強+籌碼健康精選", "─" * 32]
+        lines += ["", "✨ 動能分數 60 以上", "─" * 32]
         for s in quality:
-            chip = "✅外資" if s.get("foreign", 0) > 0 else "⬜"
-            lines.append(f"  [{s['code']}] {s['name']:<6} 1月{s['ret_1m']:>+5.1f}%  評分{s['momentum_score']:.0f}  {chip}")
+            lines.append(f"  [{s['code']}] {s['name']:<6} 1月{s['ret_1m']:>+5.1f}%  評分{s['momentum_score']:.0f}")
 
-    lines += ["", "─" * 32, "🤖 AI 研判", outlook, "", f"更新：{ts}"]
+    lines += ["", "─" * 32, "📋 小結", outlook, "", f"更新：{ts}"]
     return "\n".join(lines)

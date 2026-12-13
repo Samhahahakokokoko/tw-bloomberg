@@ -98,10 +98,7 @@ async def _score_institution_stability(code: str) -> tuple[int, str]:
     """法人持股穩定度 — proxy via 20-day daily return std dev (0-20 pts)."""
     closes = await _fetch_closes(f"{code}.TW", range_="1mo", interval="1d")
     if len(closes) < 5:
-        # large caps assumed stable
-        if code in _LARGE_CAPS:
-            return 15, "大型藍籌（預設穩定）"
-        return 10, "資料不足（預設中性）"
+        no_data("籌碼健康度")
 
     # compute daily return std dev
     rets = []
@@ -110,7 +107,7 @@ async def _score_institution_stability(code: str) -> tuple[int, str]:
             rets.append((closes[i] - closes[i - 1]) / closes[i - 1] * 100)
 
     if not rets:
-        return 10, "無法計算"
+        no_data("籌碼健康度")
 
     mean = sum(rets) / len(rets)
     variance = sum((r - mean) ** 2 for r in rets) / len(rets)
@@ -144,11 +141,7 @@ async def _score_margin_level(code: str) -> tuple[int, str]:
         logger.debug(f"chiphealth margin service failed for {code}: {e}")
 
     if margin_ratio is None:
-        # proxy: large caps assumed low margin usage
-        if code in _LARGE_CAPS:
-            margin_ratio = 25.0
-        else:
-            no_data("融資使用率")
+        no_data("融資使用率")
 
     if margin_ratio < 30:
         pts = 20
@@ -169,7 +162,7 @@ async def _score_big_player_trend(code: str) -> tuple[int, str]:
     """大戶比例趨勢 — proxy via price+volume trend (0-20 pts)."""
     rows = await _fetch_ohlcv(f"{code}.TW", range_="1mo", interval="1d")
     if len(rows) < 6:
-        return 12, "資料不足（預設中性）"
+        no_data("籌碼健康度")
 
     # split into early half and recent half
     half = len(rows) // 2
@@ -206,7 +199,7 @@ async def _score_daytrader_ratio(code: str) -> tuple[int, str]:
     """隔日沖比例 — proxy via avg daily price range (0-20 pts)."""
     rows = await _fetch_ohlcv(f"{code}.TW", range_="1mo", interval="1d")
     if len(rows) < 5:
-        return 10, "資料不足（預設中性）"
+        no_data("籌碼健康度")
 
     ranges = []
     for r in rows:
@@ -215,7 +208,7 @@ async def _score_daytrader_ratio(code: str) -> tuple[int, str]:
             ranges.append(daily_range)
 
     if not ranges:
-        return 10, "無法計算"
+        no_data("籌碼健康度")
 
     avg_range = sum(ranges) / len(ranges)
 
@@ -243,7 +236,7 @@ async def _score_concentration_trend(code: str) -> tuple[int, str]:
     twii_closes = twii_closes if isinstance(twii_closes, list) else []
 
     if len(stock_closes) < 10 or len(twii_closes) < 10:
-        return 13, "資料不足（預設中性）"
+        no_data("籌碼健康度")
 
     # Use last 60 days or available
     n = min(60, len(stock_closes), len(twii_closes))

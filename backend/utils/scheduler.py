@@ -2224,14 +2224,16 @@ async def _push_daily_trade_plan():
                     # 取第一個「總分：XX」
                     import re
                     m = re.search(r"總分：(\d+)", txt)
-                    sc = int(m.group(1)) if m else 50
+                    if not m:
+                        continue      # 沒有分數就不列，不補 50 分
+                    sc = int(m.group(1))
                     # 取現價
                     ticker = yf.Ticker(f"{c}.TW")
                     df = ticker.history(period="2d")
                     close = round(float(df["Close"].iloc[-1]), 1) if not df.empty else 0.0
                     scored.append((sc, c, close))
                 except Exception as e:
-                    scored.append((50, c, 0.0))
+                    logger.debug(f"[TradePlan] {c}: {type(e).__name__}")
             return sorted(scored, reverse=True)
 
         watch_scored = await loop.run_in_executor(None, functools.partial(_score_stocks, watch_list))

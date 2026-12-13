@@ -1,6 +1,7 @@
 """股票健診 — 技術面 + 籌碼面 + 估值面 綜合評分"""
 import httpx
 from loguru import logger
+from ..utils.source_policy import no_data
 from .twse_service import fetch_kline, fetch_institutional
 
 
@@ -21,7 +22,7 @@ async def check_stock_health(stock_code: str) -> dict:
         details["technical"] = tech_detail
     except Exception as e:
         logger.error(f"Health tech score error {stock_code}: {e}")
-        scores["technical"] = 50
+        scores["technical"] = None
         details["technical"] = {}
 
     # 籌碼面
@@ -30,7 +31,7 @@ async def check_stock_health(stock_code: str) -> dict:
         scores["chip"] = chip_score
         details["chip"] = chip_detail
     except Exception as e:
-        scores["chip"] = 50
+        scores["chip"] = None
         details["chip"] = {}
 
     # 估值面
@@ -39,10 +40,13 @@ async def check_stock_health(stock_code: str) -> dict:
         scores["valuation"] = val_score
         details["valuation"] = val_detail
     except Exception as e:
-        scores["valuation"] = 50
+        scores["valuation"] = None
         details["valuation"] = {}
 
-    overall = scores["technical"] * 0.4 + scores["chip"] * 0.3 + scores["valuation"] * 0.3
+    if scores["technical"] is None:
+        no_data(f"{stock_code} 健診（歷史股價）")
+    parts = [(scores[k], w) for k, w in (("technical", 0.4), ("chip", 0.3), ("valuation", 0.3)) if scores[k] is not None]
+    overall = sum(v * w for v, w in parts) / sum(w for _, w in parts)      # 沒有的資料不當成 50 分
 
     if overall >= 80:
         grade, grade_label = "A", "強勢"
@@ -63,7 +67,7 @@ async def check_stock_health(stock_code: str) -> dict:
         "overall_score": round(overall, 1),
         "grade": grade,
         "grade_label": grade_label,
-        "scores": {k: round(v, 1) for k, v in scores.items()},
+        "scores": {k: None if v is None else round(v, 1) for k, v in scores.items()},
         "details": details,
         "suggestions": suggestions,
     }
@@ -73,7 +77,7 @@ async def _tech_score(stock_code: str) -> tuple[float, dict]:
     kline = await fetch_kline(stock_code)
     closes = [float(k["close"]) for k in kline if k.get("close") and float(k["close"]) > 0]
     if len(closes) < 20:
-        return 50.0, {"error": "K線資料不足"}
+        return None, {"error": "K線資料不足"}
 
     current = closes[-1]
     ma5  = sum(closes[-5:])  / 5
@@ -118,7 +122,7 @@ async def _tech_score(stock_code: str) -> tuple[float, dict]:
 async def _chip_score(stock_code: str) -> tuple[float, dict]:
     inst = await fetch_institutional(stock_code)
     if not inst:
-        return 50.0, {}
+        return None, {}
 
     total_net    = inst.get("total_net", 0)
     foreign_net  = inst.get("foreign_net", 0)
@@ -155,7 +159,7 @@ async def _valuation_score(stock_code: str) -> tuple[float, dict]:
             data = resp.json()
             item = next((x for x in data if x.get("Code") == stock_code), None)
             if not item:
-                return 50.0, {}
+                return None, {}
 
             pe = float(item.get("PEratio", 0) or 0)
             pb = float(item.get("PBratio", 0) or 0)
@@ -178,7 +182,7 @@ async def _valuation_score(stock_code: str) -> tuple[float, dict]:
             return score, {"pe_ratio": pe, "pb_ratio": pb, "dividend_yield": dy}
     except Exception as e:
         logger.error(f"Valuation score error {stock_code}: {e}")
-    return 50.0, {}
+    return None, {}
 
 
 def _build_suggestions(scores: dict, details: dict, overall: float) -> list[str]:
