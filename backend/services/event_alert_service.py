@@ -44,7 +44,7 @@ class EventAlert:
 
 
 async def scan_event_alerts() -> list:
-    """掃描全市場事件"""
+    """收盤後整理當天的大漲大跌：只用交易所公布、日期是今天的收盤價。不是盤中警報，所以不用延遲報價。"""
     alerts: list = []
     try:
         from backend.services.report_screener import _fetch_rt_cache, is_today
@@ -62,7 +62,7 @@ async def scan_event_alerts() -> list:
                 alerts.append(EventAlert(
                     event_type="price_surge", stock_id=code, stock_name=name,
                     value=change_pct, threshold=5.0,
-                    message=f"今日上漲 {change_pct:.1f}%（超過5%警戒線）\n收盤：{close:.1f}",
+                    message=f"今日收盤上漲 {change_pct:.1f}%（超過5%警戒線）\n收盤：{close:.1f}",
                     severity="opportunity"
                 ))
                 _mark(code, "price_surge")
@@ -72,7 +72,7 @@ async def scan_event_alerts() -> list:
                 alerts.append(EventAlert(
                     event_type="price_drop", stock_id=code, stock_name=name,
                     value=change_pct, threshold=-5.0,
-                    message=f"今日下跌 {change_pct:.1f}%（超過-5%警戒線）\n收盤：{close:.1f}",
+                    message=f"今日收盤下跌 {change_pct:.1f}%（超過-5%警戒線）\n收盤：{close:.1f}",
                     severity="warning"
                 ))
                 _mark(code, "price_drop")

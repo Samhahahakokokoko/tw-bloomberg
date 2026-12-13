@@ -224,7 +224,7 @@ def test_impossible_timestamps_are_rejected():
 def test_conclusions_may_not_carry_figures():
     for ok in ("萬一跌破就停手", "千萬不要追高", "大陸與零售數據一致轉弱，參考第四季財報", "三大法人若一起賣，先退一步", "先等指數站回 20 日線", "觀察 3 天", "外資態度一致"):
         assert ac.no_figures(ok), ok
-    for bad in ("外資賣超 80 億", "外資賣超八十億", "跌破 39,424", "跌五成", "上漲 3%", "看１２３", "預估上漲三個百分點", "300月營收", "上看壹萬點", "看三百", "翻倍", "上看萬八", "挑戰千二", "守住萬一", "目標十七", "看二零二五", "上看一一", "上看①", "目標Ⅷ", "十分之一機會", "看參萬"):
+    for bad in ("外資賣超 80 億", "外資賣超八十億", "跌破 39,424", "跌五成", "上漲 3%", "看１２３", "預估上漲三個百分點", "300月營收", "上看壹萬點", "看三百", "翻倍", "上看萬八", "挑戰千二", "守住萬一", "目標十七", "看二零二五", "上看一一", "上看①", "目標Ⅷ", "十分之一機會", "看參萬", "萬一點", "目標 500日高"):
         assert not ac.no_figures(bad), bad
 
 
@@ -877,3 +877,47 @@ def test_unscored_analyst_shows_no_win_rate():
 def test_no_intraday_job_reports_the_previous_close():
     src = (ROOT / "backend/utils/scheduler.py").read_text(encoding="utf-8")
     assert "_run_breadth_check" not in src and 'id="market_breadth"' not in src
+
+
+def test_audio_must_be_accounted_for():
+    d = lambda **k: {"promptTokensDetails": [{"modality": m, "tokenCount": n} for m, n in k.items()]}   # noqa: E731
+    assert not ac.covered(d(VIDEO=99999), 100) and not ac.covered({}, 100) and ac.covered(d(AUDIO=2500), 100)
+
+
+def test_slow_first_read_does_not_undo_a_newer_save(store, monkeypatch):
+    day = dj.now_tpe().date().isoformat()
+
+    def slow(*a):
+        ac._save({"videos": {}, "days": {day: {"check": ac.CHECK}}}, day)
+        return {}
+    monkeypatch.setattr(ac, "read_json", slow)
+    ac.load()
+    assert ac.peek()["days"][day]["check"] == ac.CHECK
+
+
+def test_scan_without_usable_rows_says_no_data(monkeypatch):
+    from backend.services import market_scan_service as ms, twse_service as tw
+
+    async def a(): return [dict(Code="2330", Name="甲", ClosingPrice="110", Change="--", TradeVolume="5000", Date="1151211"), dict(Code="1101", Name="乙", ClosingPrice="11", Change="1", TradeVolume="--", Date="1151211")]
+    async def b(): return []
+    for m, k, v in ((tw, "_raw_twse_daily_all", a), (tw, "_raw_tpex_daily_all", b), (ms, "_cache", None)):
+        monkeypatch.setattr(m, k, v)
+    with pytest.raises(sp.NoRealData):
+        go(ms.run_market_scan())
+
+
+def test_watchlist_item_of_someone_else_cannot_be_deleted():
+    from types import SimpleNamespace as N
+    from backend.services.watchlist_service import remove_from_watchlist
+    gone = []
+
+    class DB:
+        async def execute(self, q): return N(scalar_one_or_none=lambda: N(user_id="A"))
+        async def delete(self, i): gone.append(i)
+        async def commit(self): pass
+    assert not go(remove_from_watchlist(DB(), 1, "B")) and not gone
+    assert go(remove_from_watchlist(DB(), 1, "A")) and gone
+
+
+def test_source_guard_has_no_off_switch():
+    assert "environ" not in (src := (ROOT / "backend/utils/source_policy.py").read_text(encoding="utf-8")) and "getenv" not in src

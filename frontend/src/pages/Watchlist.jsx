@@ -145,7 +145,7 @@ export default function Watchlist() {
                   </div>
                 </div>
                 <div className="text-right">
-                  <div className="text-terminal-text font-bold">{item.current_price}</div>
+                  <div className="text-terminal-text font-bold">{item.current_price ?? "—"}</div>
                   <PriceTag value={item.change} pct={item.change_pct} />
                 </div>
               </div>

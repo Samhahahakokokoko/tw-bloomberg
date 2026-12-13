@@ -46,12 +46,9 @@ async def _do_scan() -> dict:
     def sf(v):
         try: return float(str(v).replace(",", ""))
         except (ValueError, TypeError): return 0.0
-    def si(v):
-        try: return int(str(v).replace(",", ""))
-        except (ValueError, TypeError): return 0
 
     from .report_screener import _iso_day
-    from .twse_service import _change
+    from .twse_service import _change, lots
     day = max((_iso_day(s.get("Date")) for s in all_raw), default="")
     all_raw = [s for s in all_raw if _iso_day(s.get("Date")) == day]      # 只排同一天
 
@@ -66,20 +63,22 @@ async def _do_scan() -> dict:
             continue
 
         price   = sf(s.get("ClosingPrice") or s.get("Close") or s.get("close") or s.get("price") or 0)
-        volume  = si(s.get("TradeVolume") or s.get("TradingShares") or s.get("volume") or 0)
+        volume  = lots(s.get("TradeVolume") or s.get("TradingShares")).get("volume")
         chg_pct = calc_chg_pct(s)
 
-        if price <= 0 or chg_pct is None:
+        if price <= 0 or chg_pct is None or volume is None:
             continue
 
         stocks_with_data.append({
             "code":     code,
             "name":     name,
             "chg_pct":  chg_pct,
-            "volume":   volume // 1000,
+            "volume":   volume,
             "price":    price,
         })
 
+    if not stocks_with_data:
+        no_data("全市場掃描")
     gainers = sorted(stocks_with_data, key=lambda x: x["chg_pct"], reverse=True)[:10]
     by_vol  = sorted(stocks_with_data, key=lambda x: x["volume"], reverse=True)[:10]
 

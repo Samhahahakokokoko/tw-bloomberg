@@ -57,7 +57,8 @@ def load() -> dict:
         return _mem
     d = read_json(data_file(FILE), {})
     part = lambda k: {a: b for a, b in d[k].items() if isinstance(b, dict)} if isinstance(d, dict) and isinstance(d.get(k), dict) else {}   # noqa: E731
-    _mem = {"videos": part("videos"), "days": part("days")}
+    if _mem is None:                # 讀檔這段時間裡可能已經存了更新的
+        _mem = {"videos": part("videos"), "days": part("days")}
     return _mem
 
 
@@ -85,9 +86,9 @@ def clean(s, limit: int = 90) -> str:
     return "" if _PROMO.search(s) else s if len(s) <= limit else s[:limit - 1] + "…"
 
 
-_PERIOD = re.compile(r"(?<!\d)(\d{1,3}\s*(日線|日均線|日高|日低)|\d{1,2}\s*(日|天|週|周|個月|分鐘)|(1[0-2]|[1-9])\s*月)")
+_PERIOD = re.compile(r"(?<!\d)((5|10|20|60|120|240)\s*(日線|日均線)|\d{1,2}\s*(日|天|週|周|個月|分鐘)|(1[0-2]|[1-9])\s*月)")
 # 這些詞裡的「一、二、三、十、百、千、萬」不是數字；先拿掉，剩下任何數字字元都不准（①、Ⅷ、壹、參、１ 也算）
-_WORDS = re.compile(r"(?<![一-鿿])萬一|千萬(?=不|別|要)|進一步|[單統唯]一|一[旦致定般樣直些起路步波邊面]|另?一方面?|另一|之一|第一[季時]|第[一二三四]季|[上下]一[個週季]|三大法人|三角|兩[方者邊岸]|"
+_WORDS = re.compile(r"(?<![一-鿿])萬一(?!點|元|塊)|千萬(?=不|別|要)|進一步|[單統唯]一|一[旦致定般樣直些起路步波邊面]|另?一方面?|另一|之一|第一[季時]|第[一二三四]季|[上下]一[個週季]|三大法人|三角|兩[方者邊岸]|"
                     r"零售|零組件|陸[股資續]|大陸|參[考與數加]|百貨|什麼")
 
 
@@ -169,9 +170,8 @@ def chunks(total: int) -> list[tuple[int, int]]:
 
 
 def covered(usage: dict, length: int) -> bool:
-    """整段有沒有都送進模型：官方標準是聲音每秒 25 tokens 以上。聲音有分開計就看聲音，沒有就看聲音加畫面（每秒約 38）。"""
-    n = {k: sum(d.get("tokenCount", 0) for d in usage.get("promptTokensDetails") or [] if d.get("modality") == k) for k in ("AUDIO", "VIDEO")}
-    return n["AUDIO"] >= 25 * (length - 1) if n["AUDIO"] else n["VIDEO"] >= 34 * length
+    """整段聲音有沒有都送進模型：官方標準是每秒 25 tokens 以上。沒有回報聲音用量就當作沒聽。"""
+    return sum(d.get("tokenCount", 0) for d in usage.get("promptTokensDetails") or [] if d.get("modality") == "AUDIO") >= 25 * max(length - 1, 1)
 
 
 async def durations(c: httpx.AsyncClient, ids: list[str]) -> dict[str, int]:

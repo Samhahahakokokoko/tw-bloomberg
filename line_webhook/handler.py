@@ -6139,7 +6139,7 @@ async def _cmd_strategy_analyze(code: str) -> list:
     lines = [
         f"📋 {code} {p.get('name', '')} 公開資料",
         f"收盤：{p['close']:,.2f}（{pct_text(p.get('change_pct'), 2)}）  資料日 {p.get('date') or '不明'}",
-        f"成交量：{p.get('volume', 0):,.0f} 張",
+        f"成交量：{p['volume']:,.0f} 張" if p.get("volume") is not None else "成交量：沒有資料",
         f"本益比：{show(f.get('pe_ratio'))}",
         f"殖利率：{show(f.get('dividend_yield'), '%')}",
         f"月營收年增：{show(f.get('rev_yoy'), '%', True)}" + (f"（{f['rev_month']}）" if f.get("rev_month") else ""),

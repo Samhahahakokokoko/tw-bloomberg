@@ -33,7 +33,7 @@ async def get_watchlist(db: AsyncSession, user_id: str = "") -> list[dict]:
             "id":            item.id,
             "stock_code":    item.stock_code,
             "stock_name":    stock_name,
-            "current_price": current_price,
+            "current_price": current_price or None,      # 查不到就是 null
             "as_of":         str(quote.get("as_of") or "")[:10],
             "change":        change,
             "change_pct":    change_pct,
@@ -100,7 +100,7 @@ async def remove_from_watchlist(db: AsyncSession, item_id: int, user_id: str = "
         select(Watchlist).where(Watchlist.id == item_id)
     )
     item = result.scalar_one_or_none()
-    if not item:
+    if not item or item.user_id != user_id:      # 只能刪自己的
         return False
     await db.delete(item)
     await db.commit()

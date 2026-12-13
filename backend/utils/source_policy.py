@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import contextvars
-import os
 from typing import Awaitable, NoReturn, TypeVar
 
 import httpx
@@ -99,5 +98,4 @@ def install() -> None:
     HTTPAdapter.send = r
 
 
-if os.getenv("SOURCE_POLICY", "on") != "off":      # off 只給測試用
-    install()
+install()
