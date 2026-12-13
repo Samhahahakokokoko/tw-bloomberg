@@ -37,9 +37,9 @@ async def _fetch_scorecard2(code: str) -> dict:
     news_sent  = news_sent  if isinstance(news_sent,  dict) else {}
 
     # ── 基本面（20分）──────────────────────────────────────────────────────
-    eps_growth   = fundmt.get("eps_growth", 10.0)
-    gross_margin = fundmt.get("gross_margin", 40.0)
-    roe          = fundmt.get("roe", 15.0)
+    eps_growth   = fundmt.get("eps_growth", 0.0)
+    gross_margin = fundmt.get("gross_margin", 0.0)
+    roe          = fundmt.get("roe", 0.0)
 
     fund_score = 0
     fund_score += min(8, max(0, eps_growth / 5))        # EPS成長 0-8分
@@ -60,8 +60,8 @@ async def _fetch_scorecard2(code: str) -> dict:
     news_score = min(20, max(0, round(news_score_raw, 1)))
 
     # ── 成長性（20分）──────────────────────────────────────────────────────
-    rev_growth = fundmt.get("revenue_growth", 8.0)
-    pe_ratio   = fundmt.get("pe_ratio", 20.0)
+    rev_growth = fundmt.get("revenue_growth", 0.0)
+    pe_ratio   = fundmt.get("pe_ratio", 0.0)
     growth_score = 0
     growth_score += min(10, max(0, rev_growth / 3))     # 營收成長 0-10分
     if pe_ratio > 0:
@@ -90,7 +90,7 @@ async def _fetch_scorecard2(code: str) -> dict:
             "technical":   {"score": tech_score, "max": 20},
             "chip":        {"score": chip_score, "max": 20},
             "news":        {"score": news_score, "max": 20,
-                            "raw": {"sentiment": news_sent.get("sentiment", "neutral")}},
+                            "raw": {"sentiment": news_sent.get("sentiment", "none")}},
             "growth":      {"score": growth_score, "max": 20,
                             "raw": {"rev_growth": rev_growth, "pe": pe_ratio}},
         },
@@ -123,11 +123,11 @@ async def _get_fundamental(code: str) -> dict:
         fd      = res.get("financialData", {})
         sd      = res.get("summaryDetail", {})
         ks      = res.get("defaultKeyStatistics", {})
-        gross_m = (fd.get("grossMargins", {}).get("raw", 0) or 0) * 100
-        roe_val = (fd.get("returnOnEquity", {}).get("raw", 0) or 0) * 100
-        eps_g   = (ks.get("earningsQuarterlyGrowth", {}).get("raw", 0) or 0) * 100
-        rev_g   = (fd.get("revenueGrowth", {}).get("raw", 0) or 0) * 100
-        pe      = sd.get("trailingPE", {}).get("raw", 0) or sd.get("forwardPE", {}).get("raw", 20) or 20
+        raw = [d.get(k, {}).get("raw") for d, k in ((fd, "grossMargins"), (fd, "returnOnEquity"), (ks, "earningsQuarterlyGrowth"), (fd, "revenueGrowth"), (sd, "trailingPE"))]
+        if None in raw:
+            no_data("基本面資料")                     # 少一項就不評分，不用 0 或預設值頂替
+        gross_m, roe_val, eps_g, rev_g = (x * 100 for x in raw[:4])
+        pe = raw[4]
         return {"eps_growth": round(eps_g, 1), "gross_margin": round(gross_m, 1),
                 "roe": round(roe_val, 1), "revenue_growth": round(rev_g, 1),
                 "pe_ratio": round(float(pe), 1)}
@@ -144,7 +144,7 @@ async def _get_news_sentiment(code: str) -> dict:
                             headers={"User-Agent": "Mozilla/5.0"})
         news = r.json().get("news", [])
         if not news:
-            return {"score": 10.0, "sentiment": "neutral"}
+            return {"score": 10.0, "sentiment": "none"}
 
         pos_kw = ["利多", "突破", "買進", "法人買超", "獲利", "大漲", "上調", "新高"]
         neg_kw = ["利空", "跌破", "賣出", "法人賣超", "虧損", "大跌", "下調", "示警"]
@@ -165,7 +165,7 @@ async def _get_news_sentiment(code: str) -> dict:
         return {"score": round(score, 1), "sentiment": sentiment,
                 "pos": pos_cnt, "neg": neg_cnt}
     except Exception as e:
-        return {"score": 10.0, "sentiment": "neutral"}
+        return {"score": 10.0, "sentiment": "none"}
 
 
 def _calc_tech_score(closes: list, volumes: list) -> float:
@@ -304,7 +304,7 @@ def format_scorecard2_report(data: dict, code: str) -> str:
     # 新聞情緒
     news_raw = news.get("raw", {})
     if news_raw:
-        sent_map = {"bullish": "偏多 📈", "bearish": "偏空 📉", "neutral": "中性 ⬜"}
+        sent_map = {"bullish": "偏多 📈", "bearish": "偏空 📉", "neutral": "中性 ⬜", "none": "沒有查到新聞（以中間分計）"}
         lines.append(f"📰 新聞情緒：{sent_map.get(news_raw.get('sentiment','neutral'),'─')}")
         lines.append("")
 

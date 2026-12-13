@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import httpx
-from datetime import datetime
+from datetime import datetime, timedelta
 from loguru import logger
 
 
@@ -29,7 +29,7 @@ async def scan_user_watchlist(uid: str) -> list[dict]:
     from ..models.database import AsyncSessionLocal
     from ..models.models import Watchlist
     from sqlalchemy import select
-    from .twse_service import fetch_realtime_quote
+    from .twse_service import fetch_realtime_quote, fetch_trigger_quote
 
     async with AsyncSessionLocal() as db:
         r     = await db.execute(select(Watchlist).where(Watchlist.user_id == uid))
@@ -41,7 +41,7 @@ async def scan_user_watchlist(uid: str) -> list[dict]:
     # Fetch quotes and RSI for all stocks in parallel
     async def _fetch_quote_safe(code):
         try:
-            return code, await fetch_realtime_quote(code)
+            return code, await fetch_trigger_quote(code) or await fetch_realtime_quote(code)      # 先用今天的，沒有才用最近收盤
         except Exception as e:
             return code, {}
 
@@ -57,7 +57,7 @@ async def scan_user_watchlist(uid: str) -> list[dict]:
         code  = item.stock_code
         q     = quotes.get(code) or {}
         price = q.get("price", 0) or 0
-        chg   = q.get("change_pct", 0) or 0
+        chg   = q.get("change_pct") if price else None      # None = 不知道
         name  = item.stock_name or q.get("name", code) or code
         vol   = q.get("volume", 0) or 0
         rsi   = rsi_map.get(code)
@@ -71,6 +71,7 @@ async def scan_user_watchlist(uid: str) -> list[dict]:
             "name":          name,
             "price":         price,
             "as_of":         str(q.get("as_of") or "")[:10],
+            "is_today":      str(q.get("as_of") or "")[:10] == (datetime.utcnow() + timedelta(hours=8)).strftime("%Y-%m-%d"),
             "change_pct":    chg,
             "rsi":           rsi,
             "signal":        signal["label"],
@@ -83,13 +84,17 @@ async def scan_user_watchlist(uid: str) -> list[dict]:
     return results
 
 
-def _evaluate_signal(price: float, chg: float, vol: float,
+def _evaluate_signal(price: float, chg: float | None, vol: float,
                      target: float | None, stop: float | None) -> dict:
     """根據技術指標判斷訊號"""
+    if not price:
+        return {"label": "查無報價", "icon": "❔", "detail": "查無報價，不判斷"}
     if stop and price > 0 and price <= stop:
-        return {"label": "收盤低於停損", "icon": "🛑", "detail": f"收盤低於停損 {stop:.1f}"}
+        return {"label": "低於停損", "icon": "🛑", "detail": f"低於停損 {stop:.1f}"}
     if target and price > 0 and price >= target:
-        return {"label": "收盤達到目標", "icon": "🎯", "detail": f"收盤達到目標 {target:.1f}"}
+        return {"label": "達到目標", "icon": "🎯", "detail": f"達到目標 {target:.1f}"}
+    if chg is None:
+        return {"label": "漲跌不明", "icon": "❔", "detail": "查不到前一日收盤"}
     if chg >= 3.0:
         return {"label": "強勢上攻", "icon": "🔥", "detail": f"漲幅 +{chg:.1f}%"}
     if chg <= -3.0:
@@ -119,10 +124,9 @@ def format_watchlist_report(uid: str, results: list[dict]) -> str:
     ]
     for r in sorted_results:
         price = r.get("price", 0)
-        chg   = r.get("change_pct", 0)
+        chg   = r.get("change_pct")
         rsi   = r.get("rsi")
-        sign  = "+" if chg >= 0 else ""
-        price_str = f"{price:,.0f}元 ({sign}{chg:.1f}%)" if price else "--"
+        price_str = ("--" if not price else f"{price:,.2f}元" + ("（漲跌不明）" if chg is None else f" ({chg:+.1f}%)"))
 
         # RSI 標籤
         if rsi is not None:
@@ -135,7 +139,7 @@ def format_watchlist_report(uid: str, results: list[dict]) -> str:
         else:
             rsi_str = "  RSI:--"
 
-        status = f"（{r['as_of'][5:].replace('-', '/')} 收盤）" if r.get("as_of") else "（收盤日期不明）"
+        status = "" if not price else "（今天）" if r["is_today"] else f"（{r['as_of'][5:].replace('-', '/')} 收盤）" if r["as_of"] else "（日期不明）"
         if r["sl_triggered"]:
             status += "  🛑低於停損"
         elif r["tp_triggered"]:

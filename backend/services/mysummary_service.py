@@ -87,8 +87,7 @@ async def generate_mysummary_report(uid: str) -> str:
                     f"  {h['stock_code']} {h.get('stock_name', '')} "
                     f"持股 {h.get('shares', 0)} 股 "
                     f"成本 {h.get('cost_price', 0):.1f} "
-                    f"現價 {h.get('current_price', 0):.1f} "
-                    f"損益 {pnl_pct:+.1f}% ({pnl:+,.0f}元) "
+                    + ("現價與損益不明 " if h.get("price_missing") else f"現價 {h.get('current_price', 0):.1f} 損益 {pnl_pct:+.1f}% ({pnl:+,.0f}元) ") +
                     f"持有 {h.get('holding_days', 0)} 天"
                 )
             portfolio_text = (
@@ -177,7 +176,11 @@ def _fallback_summary(holdings: list[dict], watchlist: list[dict]) -> str:
             "可使用 /buy 代碼 股數 成本 記錄持倉。"
         )
 
-    # Calculate basic stats
+    # Calculate basic stats（只用有現價的）
+    from .portfolio_service import missing_note, priced
+    note, holdings = missing_note(holdings), priced(holdings)
+    if not holdings:
+        return "目前查不到任何持股的現價，先不做總結"
     total_value = sum(h.get("market_value", 0) for h in holdings)
     total_pnl   = sum(h.get("pnl", 0) for h in holdings)
     total_cost  = sum(h.get("cost_price", 0) * h.get("shares", 0) for h in holdings)
@@ -215,7 +218,7 @@ def _fallback_summary(holdings: list[dict], watchlist: list[dict]) -> str:
         "",
         f"【當前損益】總資產 {total_value:,.0f} 元，整體損益 {avg_pnl_pct:+.1f}%",
         f"  獲利 {len(winners)} 檔 / 虧損 {len(losers)} 檔（勝率 {win_rate:.0f}%）",
-    ]
+    ] + ([f"  {note}"] if note else [])
 
     if winners:
         best = max(winners, key=lambda h: h.get("pnl_pct", 0))

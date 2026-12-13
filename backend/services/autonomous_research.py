@@ -9,6 +9,8 @@ from typing import Optional
 import httpx
 from loguru import logger
 
+from ..utils.source_policy import no_data
+
 
 @dataclass
 class ResearchOpportunity:
@@ -29,6 +31,7 @@ class ResearchOpportunity:
 
 async def run_daily_research() -> list[ResearchOpportunity]:
     """執行每日研究流程，回傳機會列表"""
+    no_data("自動研究需要的基本面與籌碼")
     opportunities: list[ResearchOpportunity] = []
 
     try:

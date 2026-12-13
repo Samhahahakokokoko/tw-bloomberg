@@ -2,7 +2,7 @@
 research_checklist.py — Layer 4: 11 項研究清單
 
 自動核查 6 項（可量化）：
-  1. revenue_growth：近兩季 YoY > 0
+  1. revenue_growth：月營收年增
   2. eps_trend：EPS 連續兩季成長
   3. institutional_flow：法人近10日淨買超
   4. trend_structure：MA5 > MA20 > MA60
@@ -188,16 +188,12 @@ class ResearchChecklist:
                 if getattr(row, "stock_id", "") == stock_code:
                     data.update({
                         "name":            getattr(row, "name", stock_code),
-                        "rev_yoy":         getattr(row, "rev_yoy", 0),
+                        "rev_yoy":         getattr(row, "rev_yoy", 0) / 100,      # 百分比 → 小數
                         "eps_growth":      getattr(row, "eps_growth", 0),
-                        "pe_ratio":        getattr(row, "pe_ratio", 20),
+                        "pe_ratio":        getattr(row, "pe_ratio", 0),
                         "foreign_buy_days":getattr(row, "foreign_buy_days", 0),
                         "trust_net":       getattr(row, "chip_5d", 0),
                         "volume":          getattr(row, "volume", 0),
-                        "ma5":             getattr(row, "close", 0) * 0.99,
-                        "ma20":            getattr(row, "close", 0) * 0.97,
-                        "ma60":            getattr(row, "close", 0) * 0.94,
-                        "volatility":      getattr(row, "intraday_range", 0.02),
                         "sector":          getattr(row, "sector", ""),
                     })
                     break
@@ -213,25 +209,22 @@ class ResearchChecklist:
         eps_g    = float(data.get("eps_growth", 0))
         f_days   = int(data.get("foreign_buy_days", 0))
         trust    = float(data.get("trust_net", 0))
-        pe       = float(data.get("pe_ratio", 20))
+        pe       = float(data.get("pe_ratio", 0) or 0)
         vol      = float(data.get("volume", 0))
         close    = float(data.get("close", 0) or 0)
-        ma5      = float(data.get("ma5",  close * 0.99))
-        ma20     = float(data.get("ma20", close * 0.97))
-        ma60     = float(data.get("ma60", close * 0.94))
-        vola     = float(data.get("volatility", 0.02))
+        ma5, ma20, ma60, vola = (data.get(k) for k in ("ma5", "ma20", "ma60", "volatility"))      # 沒有就是沒有，不用收盤價去推
 
         items: list[CheckItem] = []
 
-        # 1. 近兩季 YoY > 0
+        # 1. 月營收年增
         if rev_yoy > 0.05:
-            items.append(CheckItem("revenue_growth", "近兩季YoY > 0", "pass",
+            items.append(CheckItem("revenue_growth", "月營收年增 > 5%", "pass",
                                    f"YoY+{rev_yoy*100:.1f}%"))
         elif rev_yoy < -0.05:
-            items.append(CheckItem("revenue_growth", "近兩季YoY > 0", "fail",
+            items.append(CheckItem("revenue_growth", "月營收年增 > 5%", "fail",
                                    f"YoY{rev_yoy*100:.1f}%"))
         else:
-            items.append(CheckItem("revenue_growth", "近兩季YoY > 0", "unknown",
+            items.append(CheckItem("revenue_growth", "月營收年增 > 5%", "unknown",
                                    "數據待確認"))
 
         # 2. EPS 連續兩季成長
@@ -258,7 +251,9 @@ class ResearchChecklist:
                                    "法人動向不明"))
 
         # 4. 趨勢排列 MA5 > MA20 > MA60
-        if ma5 > ma20 > ma60:
+        if not (ma5 and ma20 and ma60):
+            items.append(CheckItem("trend_structure", "MA5>MA20>MA60", "unknown", "沒有均線資料"))
+        elif ma5 > ma20 > ma60:
             items.append(CheckItem("trend_structure", "MA5>MA20>MA60", "pass",
                                    f"{ma5:.1f}>{ma20:.1f}>{ma60:.1f}"))
         elif ma5 < ma20 or ma20 < ma60:
@@ -269,8 +264,10 @@ class ResearchChecklist:
                                    "均線待確認"))
 
         # 5. 20日波動率 < 40%（年化）
-        vol_annual = vola * (252 ** 0.5) if vola < 1 else vola
-        if vol_annual < 0.40:
+        vol_annual = (vola * (252 ** 0.5) if vola < 1 else vola) if vola else None
+        if vol_annual is None:
+            items.append(CheckItem("volatility", "波動率 < 40%", "unknown", "沒有波動率資料"))
+        elif vol_annual < 0.40:
             items.append(CheckItem("volatility", "波動率 < 40%", "pass",
                                    f"年化波動{vol_annual*100:.0f}%"))
         elif vol_annual >= 0.60:
@@ -282,7 +279,9 @@ class ResearchChecklist:
 
         # 6. 估值 PE < 40 或 PEG < 1.5
         peg = pe / (eps_g * 100) if eps_g > 0.05 else 99
-        if pe < 40 or peg < 1.5:
+        if pe <= 0:
+            items.append(CheckItem("valuation", "PE<40 或 PEG<1.5", "unknown", "沒有本益比"))
+        elif pe < 40 or peg < 1.5:
             items.append(CheckItem("valuation", "PE<40 或 PEG<1.5", "pass",
                                    f"PE={pe:.0f}, PEG={peg:.1f}" if peg < 99 else f"PE={pe:.0f}"))
         elif pe > 60:

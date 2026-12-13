@@ -172,27 +172,57 @@ def test_daily_call_limit_includes_retries(store):
         go(a(ac.Budget(1)))
 
 
-def test_news_counts_only_pages_that_were_opened(store):
-    meta = {"urlMetadata": [{"retrievedUrl": "https://a/1", "urlRetrievalStatus": "URL_RETRIEVAL_STATUS_SUCCESS"}, {"retrievedUrl": "https://a/2", "urlRetrievalStatus": "URL_RETRIEVAL_STATUS_ERROR"}]}
+def test_news_sends_full_text_only_and_never_a_link(store):
+    sent = []
 
-    async def a(m):
-        async with client(lambda r: answer("- 外資賣超\n- 詳見 https://evil", urlContextMetadata=m)) as c:
-            return await ac.read_news(c, ac.Budget(), [("t", "https://a/1"), ("t2", "https://a/2")])
-    assert go(a(meta)) == ("外資賣超", 1)
-    assert go(a({})) == ("", 0)
+    async def a(rows):
+        def fn(r):
+            sent.append(r.content.decode())
+            return answer("- 聯準會維持利率\n- 詳見 https://evil")
+        async with client(fn) as c:
+            return await ac.read_news(c, ac.Budget(), rows)
+    assert go(a([("聯準會：聲明", "全文甲"), ("重大訊息 2330", "全文乙")])) == ("聯準會維持利率", 2)
+    assert "http" not in sent[0] and "url_context" not in sent[0]
+    assert go(a([])) == ("", 0) and len(sent) == 1
+
+
+def test_official_texts_are_fetched_by_us_and_filtered_by_time(store, monkeypatch):
+    from backend.services import report_screener as rs
+
+    async def cache():
+        return {"prices": {"2330": {"close": 100, "volume": 9}, "9999": {"close": 1, "volume": 1}}}
+    monkeypatch.setattr(rs, "_fetch_rt_cache", cache)
+    ann = lambda code, day: {"公司代號": code, "公司名稱": "甲", "主旨 ": "主旨", "說明": "說明全文", "發言日期": day, "發言時間": "70003"}
+    feed = lambda url, text: f"""<rss version="2.0"><channel><title>x</title><item><title>新聞稿</title><link>{url}</link><description><![CDATA[{text}]]></description><pubDate>Mon, 14 Dec 2026 00:00:00 GMT</pubDate></item></channel></rss>"""
+
+    def fn(r):
+        u = str(r.url)
+        if "t187ap04_L" in u:
+            return httpx.Response(200, json=[ann("9999", "1151214"), ann("2330", "1151214"), ann("2330", "1151201"), ann("1111", "1151214")])
+        if "t187ap04_O" in u:
+            return httpx.Response(500)
+        if "cbc.gov.tw" in u:
+            return httpx.Response(200, text=feed("https://www.cbc.gov.tw/1", "<p>" + "央行內文" * 40 + "</p>"))
+        if u.endswith("press_monetary.xml"):
+            return httpx.Response(200, text=feed("https://evil.example/1", ""))
+        raise AssertionError(u)
+
+    async def a():
+        async with client(fn) as c:
+            return await ac._news_rows(c)
+    rows = go(a())
+    assert [t for t, _ in rows] == ["中央銀行：新聞稿", "重大訊息 2330 甲：主旨", "重大訊息 9999 甲：主旨"] and rows[1][1] == "說明全文"
+
+
+def test_impossible_timestamps_are_rejected():
+    assert ac.clock("00:99") == -1 and ac.clock("61:30") == 3690 and ac.clock("1:02:03") == 3723
 
 
 def test_conclusions_may_not_carry_figures():
     for ok in ("先等指數站回 20 日線", "觀察 3 天", "外資態度一致"):
         assert ac.no_figures(ok), ok
-    for bad in ("外資賣超 80 億", "外資賣超八十億", "跌破 39,424", "跌五成", "上漲 3%", "看１２３", "預估上漲三個百分點", "300月營收"):
+    for bad in ("外資賣超 80 億", "外資賣超八十億", "跌破 39,424", "跌五成", "上漲 3%", "看１２３", "預估上漲三個百分點", "300月營收", "上看壹萬點", "看三百", "翻倍"):
         assert not ac.no_figures(bad), bad
-
-
-def test_gemini_is_never_asked_to_open_a_blocked_site():
-    for bad in ("https://mops.twse.com.tw/x", "https://www.twse.com.tw/", "http://TWSE.com.tw./", "ftp://a.b/c", "", None, "https://[bad", "https://a.b/1\nhttps://www.twse.com.tw/x", "https://a.b/1 x", "https://u:p@a.b/", "https://a.b/?token=abc", "https://a.b/?u=https://www.twse.com.tw/"):
-        assert not ac.may_read(bad), bad
-    assert ac.may_read("https://news.example.com/1")
 
 
 def test_debate_drops_unsupported_numbers_and_names_who_spoke(store, monkeypatch):
@@ -220,7 +250,7 @@ def wire(monkeypatch, fn, trading=True):
     async def vids(c):
         return [dict(id="v1", name="甲", title="盤勢"), dict(id="v2", name="乙", title="直播")], 2, 2
 
-    async def rows():
+    async def rows(c):
         return []
 
     async def night(c):
@@ -251,7 +281,7 @@ def test_whole_morning_run_is_stored_once_and_shown_honestly(store, monkeypatch)
     wire(monkeypatch, backend(calls))
     go(ac.run_daily())
     t = ac.council_text()
-    assert "等待確認（未驗證" in t and "整支處理完的影片 1/2 支、新聞 0 篇" in t and "不算互相印證" in t
+    assert "等待確認（未驗證" in t and "整支處理完的影片 1/2 支、官方公告與新聞稿 0 篇" in t and "不算互相印證" in t
     assert ac.note("v1")["seconds"] == 600 and ac.note("v2") is None
     assert ac.load()["videos"]["v2"]["why"] == "查不到長度或還在直播"
     n = len(calls)
@@ -413,14 +443,22 @@ def test_vix_failure_is_not_replaced_by_a_sample(monkeypatch):
 def test_strategy_command_refuses_without_a_real_close(monkeypatch):
     from backend.services import report_screener as rs
     from line_webhook import handler as h
-    monkeypatch.setattr(rs, "_rt_cache", {"prices": {"2330": {"close": 10.0}}})
-    assert "無法取得" in str(go(h._cmd_strategy_analyze("9999")))
-    assert "不做比較" in str(go(h._cmd_compare("2330", "9999")))
+    async def cache():
+        return {"prices": {"2330": {"close": 10.0, "date": "2026-12-11"}}}
+
+    async def quote(c):
+        return {"price": 10.0} if c == "2330" else {}
+    monkeypatch.setattr(rs, "_fetch_rt_cache", cache)
+    monkeypatch.setattr(h, "fetch_realtime_quote", quote)
+    assert "查不到" in str(go(h._cmd_strategy_analyze("9999")))
+    t = str(go(h._cmd_strategy_analyze("2330")))
+    assert "2026-12-11" in t and "沒有資料" in t and "停損" not in t and "目標：" not in t
+    assert "不做比較" in str(go(h._cmd_compare_v2("2330", "9999", "U")))
 
 
 def test_screener_never_shows_demo_or_extrapolated_flows():
     from backend.services import report_screener as rs
-    assert all(d["chip_5d"] == d["chip_20d"] == d["foreign_buy_days"] == 0 for d in rs._POOL_RAW)
+    assert all(set(d) == {"stock_id", "name", "sector"} for d in rs._POOL_RAW)
     assert "chip_5d * 4" not in (ROOT / "backend/services/report_screener.py").read_text(encoding="utf-8")
     assert rs._iso_day("1151211") == rs._iso_day("20261211") == "2026-12-11" and rs._iso_day("x") == ""
 
@@ -448,3 +486,105 @@ def test_all_user_favorites_joins_files_and_watchlist(monkeypatch, tmp_path):
         await eng.dispose()
         return out
     assert go(run()) == ({"U1": ["2330"], "U2": ["2317"]}, ["U1", "U2"])
+
+
+# ── 沒有假數字 ────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def market(monkeypatch):
+    from backend.services import report_screener as rs
+
+    async def cache():
+        return rs._rt_cache
+    px = lambda n, c, p, v=5000: {"name": n, "close": c, "change_pct": p, "volume": v, "date": "2026-12-11"}
+    monkeypatch.setattr(rs, "_rt_cache", {"prices": {"2330": px("台積電", 100, 2), "1101": px("台泥", 30, 5), "2882": px("國泰金", 60, -1), "0050": px("元大", 9, 9)}, "chips": {}})
+    monkeypatch.setattr(rs, "_fetch_rt_cache", cache)
+    monkeypatch.setattr(rs, "_fund", {"day": None, "rows": {"2330": {"pe_ratio": 20.5, "dividend_yield": 1.1, "rev_yoy": 63.5}, "2882": {"pe_ratio": 9.0, "dividend_yield": 4.0}}})
+    return rs
+
+
+def test_screeners_use_market_data_or_say_there_is_none(market):
+    rs = market
+    assert [r.stock_id for r in go(rs.async_run_screener("momentum"))] == ["1101", "2330", "2882"]
+    assert [r.stock_id for r in go(rs.async_run_screener("value"))] == ["2882", "2330"]
+    for t in ("chip", "breakout"):
+        with pytest.raises(sp.NoRealData):
+            go(rs.async_run_screener(t))
+    r = next(r for r in rs.all_screener() if r.stock_id == "2330")
+    assert (r.pe_ratio, r.rev_yoy, r.eps_growth, r.foreign_buy_days) == (20.5, 63.5, 0, 0)
+
+
+def test_custom_conditions_filter_real_rows(market):
+    rs = market
+    assert [r.stock_id for r in go(rs.custom_screener("本益比<15"))] == ["2882"]
+    assert [r.stock_id for r in go(rs.custom_screener("營收年增>10"))] == ["2330"]
+    for bad in ("EPS成長>10", "突破", "隨便"):
+        with pytest.raises(sp.NoRealData):
+            go(rs.custom_screener(bad))
+
+
+def test_official_fundamentals_are_read_by_field_name(monkeypatch):
+    from backend.services import report_screener as rs
+    monkeypatch.setattr(rs, "_fund", {"day": None, "rows": {}})
+
+    def fn(r):
+        if "BWIBBU" in str(r.url):
+            return httpx.Response(200, json=[{"Code": "2330", "PEratio": "20.46", "DividendYield": "1.09", "PBratio": "7"}, {"Code": "1", "PEratio": ""}])
+        return httpx.Response(200, json=[{"公司代號": "2330", "產業別": "半導體業", "資料年月": "11511", "營業收入-去年同月增減(%)": "63.5", "營業收入-上月比較增減(%)": "-2"}])
+
+    async def a():
+        async with client(fn) as c:
+            await rs._fetch_fund(c)
+    go(a())
+    assert rs._fund["rows"]["2330"] == {"pe_ratio": 20.46, "dividend_yield": 1.09, "rev_yoy": 63.5, "rev_mom": -2.0, "industry": "半導體業", "rev_month": "11511"} and rs._fund["day"]
+
+
+def test_invented_services_refuse():
+    from backend.services import autonomous_research, earnings_intelligence, hedge_fund_agent, public_portfolio_service as pp
+    from quant.portfolio_overlay import PortfolioOverlay
+    assert go(earnings_intelligence.analyze_earnings("2330")) is None
+    for c in (autonomous_research.run_daily_research(), hedge_fund_agent.run_agent_pipeline(), pp.get_strategy_list(), pp.get_top_portfolios(), PortfolioOverlay().scan("U")):
+        with pytest.raises(sp.NoRealData):
+            go(c)
+
+
+def test_holdings_without_a_price_are_left_out_of_totals(monkeypatch):
+    from types import SimpleNamespace as N
+    from backend.services import portfolio_service as ps
+    rows = [N(id=i, user_id="U", stock_code=c, stock_name=c, shares=1000, cost_price=100.0, created_at=None, buy_date=None) for i, c in enumerate(("2330", "9999"))]
+
+    class DB:
+        async def execute(self, q):
+            return N(scalars=lambda: N(all=lambda: rows))
+
+    async def quote(c):
+        return {"price": 110} if c == "2330" else {}
+    monkeypatch.setattr(ps, "fetch_realtime_quote", quote)
+    h = go(ps.get_portfolio(DB(), "U"))
+    assert [(x["market_value"], x["pnl"], x["price_missing"]) for x in h] == [(110000, 10000, False), (0, 0, True)]
+    assert [x["stock_code"] for x in ps.priced(h)] == ["2330"] and "9999" in ps.missing_note(h)
+
+
+def test_watchlist_without_a_quote_is_not_called_flat():
+    from backend.services import compact_morning_service as cm, watchlist_monitor as wm
+    assert wm._evaluate_signal(0, None, 0, None, None)["label"] == "查無報價"
+    assert wm._evaluate_signal(10, None, 0, None, None)["label"] == "漲跌不明"
+    assert cm._is_notable({"price": 0, "change_pct": None})
+
+
+def test_paper_totals_say_what_they_leave_out():
+    from backend.services.paper_trade_service import format_pnl
+    p = dict(name="甲", code="1", shares=1, pnl=0, pnl_pct=0, price_missing=True)
+    t = format_pnl(dict(positions=[p], realized_pnl=0, unrealized_pnl=0, total_pnl=0))
+    assert "損益未知" in t and "1 檔查無現價" in t
+
+
+def test_put_call_alert_is_marked_only_after_line_accepted():
+    s = (ROOT / "backend/utils/scheduler.py").read_text(encoding="utf-8")
+    body = s[s.index("async def _run_pcr_alert"):][:2500]
+    assert body.index("push_to_admin") < body.index('_pcr_alerted["date"] = data.get("date")')
+
+
+def test_news_site_that_forbids_ai_is_never_sent_to_a_model():
+    s = (ROOT / "scraper/news_scraper.py").read_text(encoding="utf-8")
+    assert 'api_key = ""' in s and "udn.com" not in (ROOT / "backend/services/ai_council.py").read_text(encoding="utf-8")

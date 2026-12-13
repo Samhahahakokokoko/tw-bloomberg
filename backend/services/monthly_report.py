@@ -9,7 +9,7 @@ async def push_monthly_reports():
     from ..models.database import AsyncSessionLocal
     from ..models.models import Subscriber, Portfolio
     from ..services.trade_log_service import get_monthly_stats, format_monthly_report
-    from ..services.portfolio_service import get_portfolio
+    from ..services.portfolio_service import get_portfolio, missing_note
     from ..services.morning_report import _push_to_users
     from sqlalchemy import select
 
@@ -29,6 +29,8 @@ async def push_monthly_reports():
 
             unrealized = sum(h["pnl"] for h in holdings)
             report     = format_monthly_report(stats, unrealized)
+            if note := missing_note(holdings):
+                report += "\n" + note
             await _push_to_users([uid], report)
         except Exception as e:
             logger.error(f"Monthly report push error for {sub.line_user_id[:8]}: {e}")

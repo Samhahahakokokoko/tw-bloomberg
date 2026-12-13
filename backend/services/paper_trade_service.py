@@ -131,7 +131,7 @@ async def get_pnl(uid: str) -> dict:
         pos_list.append({
             "code": code, "name": pos["name"] + ("" if current > 0 else "（查無現價）"), "shares": pos["shares"],
             "avg_cost": round(avg_cost, 1), "current": round(current, 1),
-            "pnl": round(unreal, 0), "pnl_pct": round(pct, 2),
+            "pnl": round(unreal, 0), "pnl_pct": round(pct, 2), "price_missing": current <= 0,
         })
 
     pos_list.sort(key=lambda x: x["pnl"], reverse=True)
@@ -160,6 +160,9 @@ def format_pnl(pnl: dict) -> str:
     if pnl["positions"]:
         lines.append("📊 目前持倉：")
         for p in pnl["positions"]:
+            if p.get("price_missing"):
+                lines.append(f"  ❔ {p['name']}({p['code']}) {p['shares']}張  損益未知")
+                continue
             icon = "▲" if p["pnl"] >= 0 else "▼"
             lines.append(f"  {icon} {p['name']}({p['code']}) {p['shares']}張  {p['pnl_pct']:+.1f}%  {p['pnl']:+,.0f}元")
     else:
@@ -170,4 +173,6 @@ def format_pnl(pnl: dict) -> str:
         f"📈 未實現損益：{pnl['unrealized_pnl']:+,.0f} 元",
         f"🎯 總損益：{pnl['total_pnl']:+,.0f} 元",
     ]
+    if n := sum(bool(p.get("price_missing")) for p in pnl["positions"]):
+        lines.append(f"⚠️ 有 {n} 檔查無現價，未實現和總損益都沒有算進去")
     return "\n".join(lines)

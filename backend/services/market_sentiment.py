@@ -3,6 +3,8 @@ import time
 from datetime import date
 from loguru import logger
 
+from ..utils.source_policy import no_data
+
 _cache: dict = {}
 _cache_ts: float = 0.0
 _TTL = 1800  # 30 min
@@ -49,77 +51,10 @@ async def get_sentiment_score() -> dict:
     except Exception as e:
         logger.debug(f"[sentiment] taiex factor skip: {e}")
 
-    # Factor 2: Institutional net — foreign investor net
-    try:
-        import httpx, json as _json
-        url = "https://www.twse.com.tw/fund/BFI82U?response=json&type=day"
-        async with httpx.AsyncClient(timeout=10) as c:
-            resp = await c.get(url)
-            data = _json.loads(resp.content)
-        if session and _day(data.get("date")) != session:
-            raise ValueError("different day")
-        rows = data.get("data", [])
-
-        def _n(v):
-            try: return int(str(v).replace(",", "").replace("+", ""))
-            except (ValueError, TypeError): return None
-
-        foreign_net = None
-        for r in rows:
-            if len(r) >= 4 and "外資" in str(r[0]) and "陸資" in str(r[0]):
-                foreign_net = _n(r[3])
-                break
-        if foreign_net is None:
-            total_row = next((r for r in rows if "合計" in str(r[0])), None)
-            if total_row and len(total_row) >= 4:
-                foreign_net = _n(total_row[3])
-
-        if foreign_net is not None:
-            delta = max(-15, min(15, foreign_net / 1e9 * 1.5))
-            score += delta
-            sign = "+" if foreign_net >= 0 else ""
-            factors["institutional"] = f"外資{sign}{foreign_net/1e8:.1f}億"
-            raw["foreign_net_bil"] = foreign_net / 1e8
-    except Exception as e:
-        logger.debug(f"[sentiment] institutional factor skip: {e}")
-
-    # Factor 3: Margin balance change
-    try:
-        import httpx, json as _json2
-        url2 = "https://www.twse.com.tw/exchangeReport/MI_MARGN?response=json&type=ALL"
-        async with httpx.AsyncClient(timeout=10) as c:
-            raw2 = await c.get(url2)
-        data2 = _json2.loads(raw2.content)
-        if session and _day(data2.get("date")) != session:
-            raise ValueError("different day")
-        tables = data2.get("tables", [])
-        margin_chg_bil = None
-        if tables:
-            rows2 = tables[0].get("data", [])
-            for r2 in rows2:
-                if len(r2) >= 6:
-                    try:
-                        prev = int(str(r2[4]).replace(",", "") or 0)
-                        today = int(str(r2[5]).replace(",", "") or 0)
-                        if prev > 1e6:
-                            margin_chg_bil = (today - prev) / 1e6
-                            break
-                    except Exception as e:
-                        continue
-        if margin_chg_bil is None:
-            raise ValueError("no margin row")
-        delta = max(-8, min(4, -margin_chg_bil))
-        score += delta
-        sign = "+" if margin_chg_bil >= 0 else ""
-        factors["margin"] = f"融資{sign}{margin_chg_bil:.1f}億"
-        raw["margin_chg_bil"] = margin_chg_bil
-    except Exception as e:
-        logger.debug(f"[sentiment] margin factor skip: {e}")
-
-    # Factor 4: Advance/Decline breadth (weight: ±12)
+    # Factor 2: Advance/Decline breadth (weight: ±12)
     try:
         from .report_screener import _rt_cache
-        prices = _rt_cache.get("prices", {})
+        prices = {k: v for k, v in _rt_cache.get("prices", {}).items() if not session or _day(v.get("date")) == session}      # 只算同一天
         if prices:
             up   = sum(1 for v in prices.values() if float(v.get("change_pct", 0) or 0) > 0)
             down = sum(1 for v in prices.values() if float(v.get("change_pct", 0) or 0) < 0)
@@ -135,8 +70,8 @@ async def get_sentiment_score() -> dict:
     except Exception as e:
         logger.debug(f"[sentiment] breadth factor skip: {e}")
 
-    if "taiex" not in factors or len(factors) < 3:
-        raise RuntimeError(f"情緒指數資料不足（4 項只拿到 {len(factors)} 項），不計算")
+    if len(factors) < 2:
+        no_data("情緒指數（大盤漲跌與漲跌家數）")
     score = max(0, min(100, round(score)))
 
     # ── 狀態描述（5 段）──────────────────────────────────────────────────
@@ -185,28 +120,6 @@ async def get_sentiment_score() -> dict:
             reasons.append(f"大盤小幅下跌 {taiex_pct:+.2f}%，市場氣氛偏空")
         else:
             reasons.append(f"大盤漲跌幅 {taiex_pct:+.2f}%，整體方向不明")
-
-    fn = raw.get("foreign_net_bil")
-    if fn is not None:
-        if fn > 5:
-            reasons.append(f"外資今日大幅買超 {fn:.1f} 億，法人態度積極")
-        elif fn > 1:
-            reasons.append(f"外資今日買超 {fn:.1f} 億，籌碼偏多")
-        elif fn < -5:
-            reasons.append(f"外資今日大幅賣超 {abs(fn):.1f} 億，法人撤資")
-        elif fn < -1:
-            reasons.append(f"外資今日賣超 {abs(fn):.1f} 億，籌碼偏空")
-        else:
-            reasons.append(f"外資近乎中立（{fn:+.1f} 億），無明顯方向")
-
-    mc = raw.get("margin_chg_bil")
-    if mc is not None and len(reasons) < 3:
-        if mc > 1.0:
-            reasons.append(f"融資今日快速擴張 {mc:+.1f} 億，追高情緒濃厚（警示）")
-        elif mc < -0.5:
-            reasons.append(f"融資今日收縮 {mc:.1f} 億，籌碼換手健康")
-        else:
-            reasons.append(f"融資水位穩定（{mc:+.1f} 億），過熱風險低")
 
     br = raw.get("breadth_ratio")
     if br is not None and len(reasons) < 3:
@@ -285,5 +198,5 @@ def format_sentiment(data: dict) -> str:
         lines.append("")
         lines.append(f"🔄 {vs}")
 
-    lines += ["", f"用到 {len(data.get('factors', {}))}/4 項資料", "只描述市場氣氛，準確度沒有驗證過，不是倉位建議"]
+    lines += ["", f"用到 {len(data.get('factors', {}))}/2 項資料（大盤漲跌、漲跌家數）", "只描述市場氣氛，準確度沒有驗證過，不是倉位建議"]
     return "\n".join(lines)

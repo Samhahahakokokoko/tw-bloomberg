@@ -616,7 +616,12 @@ async def analysts_text(c) -> str:
     part = "" if ok == total else f"（{total} 個頻道讀到 {ok} 個）"
     if not vids:
         return "🎥 分析師：沒有新影片" + part
-    out, notes = [], (await asyncio.to_thread(load))["videos"]
+    out = []
+    try:
+        notes = (await asyncio.wait_for(asyncio.to_thread(load), 5))["videos"]
+    except Exception as e:
+        logger.warning(f"[judgement] video notes: {type(e).__name__}")
+        notes = {}
     for v in vids[:5]:
         n = notes.get(v["id"])
         n = n if n and n.get("ok") else None
@@ -669,7 +674,7 @@ def fit(parts: list[str], foot: str, limit: int = 4900) -> str:
 
 async def talk_text() -> str:
     from .ai_council import council_text
-    return await asyncio.to_thread(council_text)
+    return await asyncio.wait_for(asyncio.to_thread(council_text), 5)
 
 
 async def build_message(uid: str, notice: str = "") -> str:

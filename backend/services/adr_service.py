@@ -44,7 +44,8 @@ async def _fetch_adr() -> dict:
     )
     tw_prices  = tw_prices  if isinstance(tw_prices,  dict)  else {}
     adr_prices = adr_prices if isinstance(adr_prices, dict)  else {}
-    usd_twd    = usd_twd    if isinstance(usd_twd, float)    else 32.0
+    if not isinstance(usd_twd, float) or usd_twd <= 0:
+        no_data("美元兌台幣匯率")
 
     items = _calc_premiums(tw_prices, adr_prices, usd_twd)
     signal, verdict = _analyze_adr(items, usd_twd)
@@ -125,10 +126,10 @@ async def _get_usd_twd() -> float:
         js  = r.json()
         cls = js["chart"]["result"][0]["indicators"]["quote"][0]["close"]
         cls = [c for c in cls if c]
-        return round(cls[-1], 3) if cls else 32.0
+        return round(cls[-1], 3) if cls else 0.0
     except Exception as e:
         logger.debug(f"[adr] usd/twd: {e}")
-        return 32.0
+        return 0.0
 
 
 def _calc_premiums(tw_prices: dict, adr_prices: dict, usd_twd: float) -> list:

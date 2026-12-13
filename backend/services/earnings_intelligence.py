@@ -83,55 +83,8 @@ class EarningsResult:
 
 
 async def analyze_earnings(stock_id: str) -> Optional[EarningsResult]:
-    """分析單一股票的最新財報"""
-    try:
-        from .twse_service import fetch_realtime_quote
-        from .report_screener import all_screener
-
-        q    = await fetch_realtime_quote(stock_id)
-        name = q.get("name", stock_id) if q else stock_id
-
-        rows = all_screener(200)
-        hit  = next((r for r in rows if r.stock_id == stock_id), None)
-
-        if hit is None:
-            return None
-
-        # 從 pool 資料估算財報數值
-        eps_actual  = hit.model_score / 10          # mock: AI分數轉換
-        eps_est     = eps_actual * 0.90              # 預期比實際低10%（模擬優於預期）
-        revenue     = hit.volume / 1e6               # mock
-        revenue_qoq = hit.change_pct * 2
-        gm          = 40 + hit.confidence * 0.15
-        gm_delta    = hit.ma20_slope
-
-        # 關鍵字分析（模擬）
-        pos_kws: list[str] = []
-        neg_kws: list[str] = []
-        if hit.confidence >= 70:
-            pos_kws.append("展望上修")
-        if hit.chip_5d > 0:
-            pos_kws.append("法人持續買超")
-        if hit.change_pct < -2:
-            neg_kws.append("短期股價修正")
-        if gm_delta < -0.5:
-            neg_kws.append("毛利率小幅下滑")
-
-        ai_sum = "整體表現符合預期" if eps_actual >= eps_est else "本季低於市場預期，需觀察後續"
-        rec    = "維持持有，可趁回調加碼" if hit.confidence >= 65 else "短期觀望，等待方向確認"
-
-        return EarningsResult(
-            stock_id=stock_id, stock_name=name,
-            period=f"{datetime.now().year}Q{(datetime.now().month-1)//3+1}",
-            eps_actual=round(eps_actual, 2), eps_est=round(eps_est, 2),
-            revenue=round(revenue, 1), revenue_qoq=round(revenue_qoq, 1),
-            gross_margin=round(gm, 1), gm_delta=round(gm_delta, 1),
-            keywords_pos=pos_kws, keywords_neg=neg_kws,
-            ai_summary=ai_sum, recommendation=rec,
-        )
-    except Exception as e:
-        logger.error(f"[earnings_intelligence] {stock_id}: {e}")
-        return None
+    """原本的 EPS、毛利率是用選股分數換算出來的假數字，已移除；沒有真實財報來源就不分析。"""
+    return None
 
 
 async def get_upcoming_earnings(days: int = 7) -> list[dict]:

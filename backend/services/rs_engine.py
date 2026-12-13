@@ -28,7 +28,7 @@ def calculate_rs_from_screener() -> list[RSRecord]:
     """
     try:
         from .report_screener import momentum_screener, value_screener, chip_screener, all_screener
-        rows = all_screener(200)
+        rows = all_screener(5000)
         if not rows:
             return []
 
@@ -85,7 +85,7 @@ def format_rs_ranking(records: list[RSRecord], top_n: int = 20) -> str:
 
     lines = [
         f"📊 相對強度排行 {today}",
-        f"（RS = 個股強度 / 大盤強度）",
+        f"（RS = 最近一日漲跌 ÷ 全市場中位數，不是 20 日強度）",
         "─" * 22,
     ]
     for i, r in enumerate(records[:top_n], 1):

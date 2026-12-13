@@ -424,7 +424,8 @@ def test_mood_without_data_is_refused(monkeypatch):
     monkeypatch.setattr(tw, "fetch_market_overview", none)
     monkeypatch.setattr("httpx.AsyncClient", down)
     monkeypatch.setattr(ms, "_cache", {})
-    with pytest.raises(RuntimeError, match="資料不足"):
+    from backend.utils.source_policy import NoRealData
+    with pytest.raises(NoRealData, match="情緒指數"):
         asyncio.run(ms.get_sentiment_score())
     t = ms.format_sentiment(dict(score=60, label="中性", icon="", factors={"taiex": ""}))
     assert "倉位：" not in t and "不是倉位建議" in t

@@ -16,6 +16,8 @@ def _is_notable(it: dict) -> bool:
     """判斷股票是否「有變化」，值得完整顯示"""
     chg = abs(it.get("change_pct", 0) or 0)
     rsi = it.get("rsi")
+    if not it.get("price") or it.get("change_pct") is None:
+        return True                     # 查不到報價不能算「持平」
     sl  = it.get("sl_triggered", False)
     tp  = it.get("tp_triggered", False)
     if sl or tp:
@@ -43,10 +45,13 @@ async def generate_compact_morning(uid: str) -> str:
 
             for it in notable[:4]:
                 price = it.get("price", 0)
-                chg   = it.get("change_pct", 0)
+                chg   = it.get("change_pct")
+                if not price:
+                    parts.append(f"❔ {it['code']}  查無報價")
+                    continue
+                day   = "" if it.get("is_today") else f" {(it.get('as_of') or '')[5:] or '日期不明'}收盤"
                 rsi   = it.get("rsi")
                 icon  = it.get("signal_icon", "📊")
-                sign  = "+" if chg >= 0 else ""
                 rsi_s = ""
                 if rsi is not None:
                     if rsi >= _RSI_HIGH:
@@ -59,11 +64,11 @@ async def generate_compact_morning(uid: str) -> str:
                 tp_s = " 🎯" if it.get("tp_triggered") else ""
                 parts.append(
                     f"{icon} {it['code']}  "
-                    f"{price:,.0f}({sign}{chg:.1f}%){rsi_s}{sl_s}{tp_s}"
+                    f"{price:,.2f}" + ("(漲跌不明)" if chg is None else f"({chg:+.1f}%)") + f"{day}{rsi_s}{sl_s}{tp_s}"
                 )
 
             if flat_codes:
-                parts.append(f"⚪ 持平：{'、'.join(flat_codes)}")
+                parts.append(f"⚪ 變動不大：{'、'.join(flat_codes)}")
     except Exception as e:
         logger.debug(f"[compact_morning] watchlist: {e}")
 

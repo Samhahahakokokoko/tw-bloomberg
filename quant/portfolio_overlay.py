@@ -92,6 +92,8 @@ class PortfolioOverlay:
     """
 
     async def scan(self, uid: str) -> list[HoldingSignal]:
+        from backend.utils.source_policy import no_data
+        no_data("持股燈號（五日報酬與法人連買天數）")
         try:
             from backend.models.database import AsyncSessionLocal
             from backend.services import portfolio_service

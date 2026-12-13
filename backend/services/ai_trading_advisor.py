@@ -55,7 +55,7 @@ async def generate_daily_trading_advice() -> str:
                 "foreign_consec_buy": r.foreign_buy_days,
                 "three_margins_up":   False,
                 "ma_aligned":         r.ma20_slope > 0,
-                "kd_golden_cross":    r.kd_weekly < 30,
+                "kd_golden_cross":    False,
             }
 
         buy_candidates = [_live_to_dict(r) for r in live_rows[:3]]
@@ -91,7 +91,7 @@ async def generate_daily_trading_advice() -> str:
                 reasons.append("均線多頭")
             if s.get("kd_golden_cross"):
                 reasons.append("KD交叉")
-            reason_str = "、".join(reasons) if reasons else "綜合評分佳"
+            reason_str = "、".join(reasons) if reasons else "當日漲幅居前，沒有其他資料佐證"
             lines.append(f"  {s['stock_code']} {s.get('stock_name','')}（{reason_str}）")
     else:
         lines.append("🟢 買進候選：暫無明確訊號，建議觀望")

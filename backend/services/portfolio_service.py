@@ -8,6 +8,16 @@ from ..services.twse_service import fetch_realtime_quote
 from loguru import logger
 
 
+def priced(holdings: list[dict]) -> list[dict]:
+    """有真實現價的持股。合計、比重、報酬率只能用這些算。"""
+    return [h for h in holdings if not h.get("price_missing")]
+
+
+def missing_note(holdings: list[dict]) -> str:
+    m = [h["stock_code"] for h in holdings if h.get("price_missing")]
+    return f"⚠️ {'、'.join(m)} 查無現價，沒有計入" if m else ""
+
+
 async def get_portfolio(db: AsyncSession, user_id: str = "") -> list[dict]:
     q = select(Portfolio)
     if user_id:
@@ -31,13 +41,11 @@ async def get_portfolio(db: AsyncSession, user_id: str = "") -> list[dict]:
             quote = {}
         current_price = float(quote.get("price") or quote.get("close") or 0)
         missing = current_price <= 0
-        if missing:
-            current_price = float(h.cost_price or 0)
         market_value  = current_price * h.shares
         cost          = h.cost_price * h.shares
-        pnl           = market_value - cost
+        pnl           = 0 if missing else market_value - cost
         pnl_pct       = round(pnl / cost * 100, 2) if cost else 0
-        pnl_per_share = round(current_price - h.cost_price, 2)
+        pnl_per_share = 0 if missing else round(current_price - h.cost_price, 2)
 
         # Holding days from buy_date; fallback to created_at
         holding_days = 0
@@ -54,7 +62,7 @@ async def get_portfolio(db: AsyncSession, user_id: str = "") -> list[dict]:
             "id":               h.id,
             "user_id":          h.user_id,
             "stock_code":       h.stock_code,
-            "stock_name":       (h.stock_name or quote.get("name", "")) + ("（查無現價，暫以成本計）" if missing else ""),
+            "stock_name":       (h.stock_name or quote.get("name", "")) + ("（查無現價，未計入合計）" if missing else ""),
             "price_missing":    missing,
             "shares":           h.shares,
             "cost_price":       h.cost_price,

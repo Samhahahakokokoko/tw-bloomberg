@@ -1818,7 +1818,7 @@ async def _cmd_portfolio(uid: str) -> list:
             pnl    = h["pnl"]
             pct    = h["pnl_pct"]
             days   = h.get("holding_days", 0)
-            icon   = "🟢" if pnl >= 0 else "🔴"
+            icon   = "❔" if h.get("price_missing") else "🟢" if pnl >= 0 else "🔴"
             if shares >= 1000 and shares % 1000 == 0:
                 qty_str = f"{shares // 1000}張"
             elif shares >= 1000:
@@ -1842,10 +1842,12 @@ async def _cmd_portfolio(uid: str) -> list:
 
             lines.append(
                 f"{icon} {code} {name}  {qty_str}\n"
-                f"   成本{cost:.0f} 現價{price:.0f}"
-                f"  損益：{pnl:+,.0f} ({pct:+.1f}%)\n"
+                f"   成本{cost:.0f} "
+                + ("現價查不到\n" if h.get("price_missing") else f"現價{price:.0f}  損益：{pnl:+,.0f} ({pct:+.1f}%)\n") +
                 f"   持有：{days}天{sl_str}{tp_str}"
             )
+            if h.get("price_missing"):
+                continue
             total_cost += cost * shares
             total_mv   += price * shares
             total_pnl  += pnl
@@ -1856,6 +1858,8 @@ async def _cmd_portfolio(uid: str) -> list:
             f"總市值：{total_mv:,.0f}",
             f"總損益：{total_pnl:+,.0f} ({total_pct:+.1f}%)",
         ]
+        if note := portfolio_service.missing_note(holdings):
+            lines.append(note)
 
         return [_text("\n".join(lines), qr_items(
             ("📊 效益分析", "/analysis"),
@@ -2148,6 +2152,10 @@ async def _cmd_analysis(uid: str) -> list:
             holdings = await portfolio_service.get_portfolio(db, uid)
         if not holdings:
             return [_text("📂 庫存為空，請先用 /buy 新增持股")]
+        note = portfolio_service.missing_note(holdings)
+        holdings = portfolio_service.priced(holdings)
+        if not holdings:
+            return [_text("📂 目前查不到任何持股的現價，先不分析")]
 
         total_cost = sum(h["cost_price"] * h["shares"] for h in holdings)
         total_mv   = sum(h["market_value"] for h in holdings)
@@ -2230,6 +2238,8 @@ async def _cmd_analysis(uid: str) -> list:
         )
         if top_pct > 70:
             text += "建議：適當分散至其他族群\n"
+        if note:
+            text += note + "\n"
 
         text += (
             f"\n⏱ 持倉分析\n"
@@ -2754,6 +2764,9 @@ async def _cmd_rec_dispatch(uid: str) -> list:
     if not holdings:
         # 無庫存：直接跑全維度選股
         return await _cmd_report("all", uid)
+    note, holdings = portfolio_service.missing_note(holdings), portfolio_service.priced(holdings)
+    if not holdings:
+        return [_text("目前查不到任何持股的現價，先不分析", qr_items(("💼 庫存", "/portfolio")))]
     try:
         recs = await asyncio.wait_for(recommend_for_portfolio(holdings), timeout=25)
         if not recs:
@@ -2763,7 +2776,7 @@ async def _cmd_rec_dispatch(uid: str) -> list:
         top_weight  = max(h["market_value"] / total_mv * 100 for h in holdings) if total_mv else 0
         risk_level  = "高" if top_weight > 50 else "中" if top_weight > 30 else "低"
         summary     = (f"📊 個人化策略推薦\n持股 {len(holdings)} 檔｜"
-                       f"最大倉位 {top_weight:.1f}%｜集中度風險：{risk_level}")
+                       f"最大倉位 {top_weight:.1f}%｜集中度風險：{risk_level}" + (f"\n{note}" if note else ""))
         return [
             _text(summary),
             {"type": "flex", "altText": "策略推薦", "contents": carousel},
@@ -2782,6 +2795,7 @@ async def _cmd_rec_full(uid: str, reply_token: str):
     from backend.services.strategy_recommender import recommend_for_portfolio
     async with AsyncSessionLocal() as db:
         holdings = await portfolio_service.get_portfolio(db, uid)
+    holdings = portfolio_service.priced(holdings)
     if not holdings:
         return
 
@@ -2884,6 +2898,9 @@ async def _cmd_ai_portfolio(uid: str) -> TextMessage:
         holdings = await portfolio_service.get_portfolio(db, uid)
     if not holdings:
         return _text("庫存為空，無法分析")
+    note, holdings = portfolio_service.missing_note(holdings), portfolio_service.priced(holdings)
+    if not holdings:
+        return _text("目前查不到任何持股的現價，先不分析")
     total_mv  = sum(h["market_value"] for h in holdings)
     total_pnl = sum(h["pnl"] for h in holdings)
     summary = "\n".join(
@@ -2899,7 +2916,7 @@ async def _cmd_ai_portfolio(uid: str) -> TextMessage:
             system="你是台股投資分析師，用繁體中文條列分析（500字內）。",
             messages=[{"role": "user", "content":
                 f"分析此投資組合並給操作建議：\n{summary}\n"
-                f"總市值：{total_mv:,.0f}  總損益：{total_pnl:+,.0f}"}],
+                f"總市值：{total_mv:,.0f}  總損益：{total_pnl:+,.0f}\n{note}"}],
         )
         return _text(msg.content[0].text,
                      qr_items(("💼 庫存", "/portfolio"), ("📋 策略推薦", "/rec")))
@@ -4222,7 +4239,7 @@ async def _cmd_conviction(code: str, uid: str) -> list:
         from quant.scanner_engine import ScannerEngine
         from quant.research_checklist import ResearchChecklist
 
-        movers   = await MoversEngine().scan() or MoversEngine().scan_mock(10)
+        movers   = await MoversEngine().scan() or []
         scan_res = ScannerEngine().classify(movers)
         all_recs = scan_res.core + scan_res.medium + scan_res.satellite
 
@@ -4242,11 +4259,7 @@ async def _cmd_conviction(code: str, uid: str) -> list:
                 research_result=research, regime={"regime": "UNKNOWN", "confidence": 0.5},
             )
         else:
-            result = engine.compute(
-                ticker=code, name=code,
-                movers_score=50, scanner_score=0.5,
-                regime_label="UNKNOWN", regime_conf=0.5,
-            )
+            return [_text(f"❌ {code} 沒有足夠的真實資料可以計算，不給分數")]
 
         return [_text(result.format_line(), qr_items(
             ("📋 研究清單", f"/research {code}"),
@@ -5388,9 +5401,11 @@ async def _cmd_risk_report(uid: str) -> list:
                 qr_items(("新增示範", "/buy 2330 1000 850"), ("💼 庫存", "/p")),
             )]
 
+        risk_note = portfolio_service.missing_note(holdings)
+        holdings = portfolio_service.priced(holdings)
         if len(holdings) < 2:
             return [_text(
-                "🛡️ 風控分析\n\n持股不足 2 支，無法計算分散度\n請新增更多持股後再試",
+                "🛡️ 風控分析\n\n查得到現價的持股不足 2 支，無法計算分散度\n請新增更多持股後再試",
                 qr_items(("📊 選股", "/r"), ("💼 庫存", "/p")),
             )]
 
@@ -5433,8 +5448,8 @@ async def _cmd_risk_report(uid: str) -> list:
         suggest_sector = _SECTOR_SUGGEST.get(top_sector, "分散至其他類股")
 
         # ── Beta 計算 ─────────────────────────────────────────────────
-        portfolio_beta = 1.0
-        beta_note      = "中等（接近大盤）"
+        portfolio_beta = None          # None = 沒有足夠的 K 線，算不出來
+        beta_note      = ""
         try:
             from backend.services.twse_service import fetch_kline
             import math as _math
@@ -5494,22 +5509,19 @@ async def _cmd_risk_report(uid: str) -> list:
             logger.debug(f"[risk_report] beta calc error: {e}")
 
         # ── VaR（複用 full_portfolio_analysis）──────────────────────
-        max_daily_loss = 0.0
-        var_95         = 0.0
+        var_95 = 0.0
         try:
             from backend.services.portfolio_optimizer import full_portfolio_analysis
             analysis = await full_portfolio_analysis(uid)
             var_data  = analysis.get("var", {})
             if var_data:
-                max_daily_loss = abs(var_data.get("hist_var_amount") or var_data.get("param_var_amount", 0))
                 var_95         = abs(var_data.get("param_var_amount", 0))
         except Exception as e:
-            max_daily_loss = total_mv * 0.025
-            var_95         = total_mv * 0.018
+            logger.debug(f"[risk_report] var: {e}")
 
         # ── 市場狀態（RegimeEngine）──────────────────────────────────
-        market_note = "多頭"
-        hold_pct    = 70
+        market_note = ""
+        hold_pct    = None
         try:
             from quant.regime_engine import RegimeEngine
             from quant.feature_engine import FeatureEngine
@@ -5530,7 +5542,7 @@ async def _cmd_risk_report(uid: str) -> list:
                     "sideways": ("盤整", 50),
                     "volatile": ("高波動", 40),
                 }
-                market_note, hold_pct = regime_map.get(reg.regime.value, ("未知", 50))
+                market_note, hold_pct = regime_map.get(reg.regime.value, ("", None))
         except Exception as e:
             pass
 
@@ -5540,7 +5552,7 @@ async def _cmd_risk_report(uid: str) -> list:
             suggestions.append(f"前三大持股占比 {top3_pct:.0f}%，建議分散至 5 支以上")
         if top_pct > 50:
             suggestions.append(f"產業過度集中於{top_sector}，建議加入{suggest_sector}")
-        if portfolio_beta > 1.3:
+        if (portfolio_beta or 0) > 1.3:
             suggestions.append(f"Beta={portfolio_beta}，可加入低 Beta 金融股降低波動")
         if not suggestions:
             suggestions.append("組合配置相對均衡，維持現況即可")
@@ -5559,11 +5571,12 @@ async def _cmd_risk_report(uid: str) -> list:
             f"  建議：{suggest_sector if top_pct > 40 else '產業分布均衡'}",
             "",
             f"📈 Beta 值（波動性）",
-            f"  整體 Beta：{portfolio_beta}（{beta_note}）",
-            f"  說明：大盤漲1%，你的組合估計漲{portfolio_beta:.1f}%",
+            *(["  K 線資料不足，算不出來"] if portfolio_beta is None else
+              [f"  整體 Beta：{portfolio_beta}（{beta_note}）", f"  說明：大盤漲1%，你的組合估計漲{portfolio_beta:.1f}%"]),
             "",
-            f"🔒 VaR 95%：-${var_95:,.0f}（日最大虧損估計）",
-            f"市場狀態：{market_note}，建議持股 {hold_pct}%",
+            f"🔒 VaR 95%：-${var_95:,.0f}（日最大虧損估計）" if var_95 else "🔒 VaR：資料不足，算不出來",
+            f"市場狀態：{market_note}（以台積電代表大盤，沒有驗證過）" if market_note else "市場狀態：資料不足",
+            *([risk_note] if risk_note else []),
             "",
             "💡 建議操作",
         ]
@@ -5844,7 +5857,7 @@ def _build_stock_list_msg(
         close_str = f"{r.close:,.1f}" if r.close > 0 else "--"
         lines.append(
             f"#{i} {r.stock_id} {r.name}\n"
-            f"   {close_str}元  AI{r.confidence:.0f}分  {arrow}{sign}{r.change_pct:.1f}%"
+            f"   {close_str}元  當日強弱{r.model_score:.0f}  {arrow}{sign}{r.change_pct:.1f}%"
         )
 
     nav_items: list[dict] = []
@@ -5989,7 +6002,7 @@ async def _compare_bg(codes: list[str], uid: str) -> None:
         else:
             lines = ["比較：" + " vs ".join(codes)]
             for r in rows:
-                lines.append(f"{r.stock_id} {r.name}  分:{r.model_score:.0f}  信心:{r.confidence:.0f}")
+                lines.append(f"{r.stock_id} {r.name}  當日強弱:{r.model_score:.0f}")
             msg = {"type": "text", "text": "\n".join(lines)}
         await push_line_messages(uid, [msg], timeout=20, context="handler.compare_bg")
     except Exception as e:
@@ -6118,128 +6131,31 @@ async def _cmd_odd(budget_str: str, code: str | None, uid: str) -> list:
     )]
 
 
-async def _cmd_compare(code_a: str, code_b: str) -> list:
-    """/compare {code_a} {code_b}  → 兩股策略比較"""
-    from quant.strategy_engine import StrategyEngine
-
-    def _neutral_data(code: str) -> dict:
-        """建立中性預設值（不隨機），close/atr14 由 _enrich_close 覆蓋"""
-        return {
-            "stock_id": code, "name": code,
-            "momentum_20d": 1.0, "foreign_buy_days": 0, "volume_ratio": 1.0,
-            "dividend_yield": 3.0, "pe_ratio": 15.0, "eps_stability": 0.75,
-            "foreign_net": 0, "trust_net": 0, "dealer_net": 0,
-            "chip_concentration": 60.0, "volatility": 0.015, "max_drawdown": 0.12,
-            "close": 0.0, "atr14": 0.0,
-        }
-
-    async def _enrich_close(d: dict) -> dict:
-        """用 TWSE 即時收盤覆蓋 close/atr14，確保目標/停損基於今日真實股價"""
-        try:
-            from backend.services.report_screener import _rt_cache, _fetch_rt_cache
-            if not _rt_cache.get("prices"):
-                await _fetch_rt_cache()
-            p = _rt_cache.get("prices", {}).get(d.get("stock_id", ""), {})
-            if p and p.get("close", 0) > 0:
-                c = p["close"]
-                d["close"]  = c
-                d["atr14"]  = round(c * 0.02, 1)   # ATR ≈ 2% 估算
-                d.setdefault("ma20", round(c * 0.97, 1))
-                d.setdefault("ma60", round(c * 0.94, 1))
-        except Exception as e:
-            pass
-        return d
-
-    da_raw = await _enrich_close(_neutral_data(code_a))
-    db_raw = await _enrich_close(_neutral_data(code_b))
-    for d in (da_raw, db_raw):
-        if d["close"] <= 0:
-            return [_text(f"❌ 查不到 {d['stock_id']} 的真實收盤價，不做比較")]
-    result = StrategyEngine().compare(da_raw, db_raw)
-    cmp    = result["compare"]
-    da     = result.get(code_a, {})
-    db_    = result.get(code_b, {})
-
-    lines = [
-        f"比較：{code_a} vs {code_b}\n",
-        f"{code_a} {da.get('name', code_a)}",
-        f"  信心：{da.get('confidence', 0):.0f}  "
-        f"建議：{da.get('action', '?')}  "
-        f"風險：{da.get('risk_level', '?')}",
-        f"  目標：{da.get('target_price', 0):.0f}  停損：{da.get('stop_loss', 0):.0f}",
-        "",
-        f"{code_b} {db_.get('name', code_b)}",
-        f"  信心：{db_.get('confidence', 0):.0f}  "
-        f"建議：{db_.get('action', '?')}  "
-        f"風險：{db_.get('risk_level', '?')}",
-        f"  目標：{db_.get('target_price', 0):.0f}  停損：{db_.get('stop_loss', 0):.0f}",
-        "",
-        f"信心較高：{cmp['higher_confidence']}",
-        f"風險較低：{cmp['lower_risk']}",
-        f"建議選擇：{cmp['recommend']}（{cmp['reason']}）",
-        "",
-        "⚠️ 停損/目標以今日收盤估算，信心分數以技術面為主，基本面僅供參考",
-    ]
-    qr = qr_items(
-        (f"📋 {code_a} 策略", f"/strategy {code_a}"),
-        (f"📋 {code_b} 策略", f"/strategy {code_b}"),
-    )
-    return [_text("\n".join(lines), qr)]
-
-
 async def _cmd_strategy_analyze(code: str) -> list:
-    """/strategy {code}  → 個股完整策略評分"""
-    from quant.strategy_engine import StrategyEngine
-
-    # 使用中性預設值（不隨機），close/atr14 由真實 TWSE 報價覆蓋
-    data = {
-        "stock_id": code, "name": code,
-        "momentum_20d": 1.0, "foreign_buy_days": 0, "volume_ratio": 1.0,
-        "dividend_yield": 3.0, "pe_ratio": 15.0, "eps_stability": 0.75,
-        "foreign_net": 0, "trust_net": 0, "dealer_net": 0,
-        "chip_concentration": 60.0, "volatility": 0.015, "max_drawdown": 0.12,
-        "close": 0.0, "atr14": 0.0,
-    }
-
-    # 用 TWSE 即時收盤覆蓋 close/atr14，確保目標/停損基於今日真實股價
+    """/strategy {code}  → 只列查得到的真實資料；原本的信心、目標價是用假設值算的，已移除"""
+    from backend.services.report_screener import _fetch_rt_cache, _fund
     try:
-        from backend.services.report_screener import _rt_cache, _fetch_rt_cache
-        if not _rt_cache.get("prices"):
-            await _fetch_rt_cache()
-        p = _rt_cache.get("prices", {}).get(code, {})
-        if p and p.get("close", 0) > 0:
-            c = p["close"]
-            data["close"] = c
-            data["atr14"] = round(c * 0.02, 1)   # ATR ≈ 2% 估算
-            data.setdefault("ma20", round(c * 0.97, 1))
-            data.setdefault("ma60", round(c * 0.94, 1))
+        p = (await _fetch_rt_cache()).get("prices", {}).get(code) or {}
     except Exception as e:
-        pass
+        logger.warning(f"[strategy] {code}: {type(e).__name__}")
+        p = {}
+    if not p.get("close"):
+        return [_text(f"⚠️ 查不到 {code} 的真實收盤價，請確認代號後再試")]
+    f = _fund["rows"].get(code, {})
 
-    if not data.get("close") or data["close"] <= 0:
-        return [_text(f"⚠️ 無法取得 {code} 現價，請確認代號後再試")]
-
-    sig = StrategyEngine().evaluate(data, strategy="composite")
-    sc  = sig.to_dict()["scores"]
+    def show(v, unit="", sign=False):
+        return (f"{v:+.1f}" if sign else f"{v:.1f}") + unit if v else "沒有資料"
     lines = [
-        f"策略分析：{code} {sig.name}",
-        f"建議：{sig.action.value}  信心：{sig.confidence:.0f}  風險：{sig.risk_level.value}",
-        f"目標：{sig.target_price:.0f}  停損：{sig.stop_loss:.0f}  持有：{sig.holding_days}日",
+        f"📋 {code} {p.get('name', '')} 公開資料",
+        f"收盤：{p['close']:,.2f}（{p.get('change_pct', 0):+.2f}%）  資料日 {p.get('date') or '不明'}",
+        f"成交量：{p.get('volume', 0):,.0f} 張",
+        f"本益比：{show(f.get('pe_ratio'))}",
+        f"殖利率：{show(f.get('dividend_yield'), '%')}",
+        f"月營收年增：{show(f.get('rev_yoy'), '%', True)}" + (f"（{f['rev_month']}）" if f.get("rev_month") else ""),
         "",
-        "子分數：",
-        f"  動能：{sc['momentum']:.0f}  價值：{sc['value']:.0f}  籌碼：{sc['chip']:.0f}",
-        f"  複合：{sc['composite']:.0f}",
-        "",
-        f"理由：{'、'.join(sig.reasons[:4])}",
-        "",
-        "⚠️ 停損/目標基於今日收盤，信心分數以技術面為主。建議搭配 /score 查看完整評分。",
+        "以上是事實，不是買賣建議。沒有經過驗證的信心分數和目標價，所以不提供。",
     ]
-    qr = qr_items(
-        ("📈 報價",     f"/quote {code}"),
-        ("🔬 深度 AI",  f"/ai {code}"),
-        ("💹 零股試算", f"/odd 5000 {code}"),
-    )
-    return [_text("\n".join(lines), qr)]
+    return [_text("\n".join(lines), qr_items(("📈 報價", f"/quote {code}"), ("💹 零股試算", f"/odd 5000 {code}")))]
 
 
 # ── 新功能 Handler 函數 ────────────────────────────────────────────────────────
@@ -7592,12 +7508,20 @@ async def _cmd_compare_v2(code_a: str, code_b: str, uid: str) -> list:
 
     pa   = _get(qa, "close", "price")
     pb   = _get(qb, "close", "price")
-    ca   = _get(qa, "change_pct")
-    cb   = _get(qb, "change_pct")
-    pea  = _get(qa, "pe_ratio", "pe")
-    peb  = _get(qb, "pe_ratio", "pe")
-    dya  = _get(qa, "dividend_yield", "yield")
-    dyb  = _get(qb, "dividend_yield", "yield")
+    ca   = _get(qa, "change_pct", default=None)
+    cb   = _get(qb, "change_pct", default=None)
+    if not pa or not pb:
+        return [_text(f"❌ 查不到 {code_a if not pa else code_b} 的真實收盤價，不做比較")]
+    from backend.services.report_screener import _fetch_rt_cache, _fund
+    try:
+        await _fetch_rt_cache()
+    except Exception as e:
+        logger.warning(f"[compare] fundamentals: {type(e).__name__}")
+    fa, fb = (_fund["rows"].get(c, {}) for c in (code_a, code_b))
+    pea  = _get(qa, "pe_ratio", "pe") or fa.get("pe_ratio", 0)
+    peb  = _get(qb, "pe_ratio", "pe") or fb.get("pe_ratio", 0)
+    dya  = _get(qa, "dividend_yield", "yield") or fa.get("dividend_yield", 0)
+    dyb  = _get(qb, "dividend_yield", "yield") or fb.get("dividend_yield", 0)
     na   = qa.get("name") or code_a
     nb   = qb.get("name") or code_b
 
@@ -7622,7 +7546,9 @@ async def _cmd_compare_v2(code_a: str, code_b: str, uid: str) -> list:
     notes_a: list[str] = []
     notes_b: list[str] = []
 
-    if ca > cb:
+    if None in (ca, cb):
+        pass
+    elif ca > cb:
         score_a += 1; notes_a.append("近日強勢")
     elif cb > ca:
         score_b += 1; notes_b.append("近日強勢")
@@ -7633,22 +7559,26 @@ async def _cmd_compare_v2(code_a: str, code_b: str, uid: str) -> list:
         elif mr_b > mr_a:
             score_b += 1; notes_b.append("月漲幅領先")
 
-    if 0 < pea < peb or (pea > 0 and peb == 0):
+    if 0 < pea < peb:
         score_a += 1; notes_a.append("本益比較低")
-    elif 0 < peb < pea or (peb > 0 and pea == 0):
+    elif 0 < peb < pea:
         score_b += 1; notes_b.append("本益比較低")
 
-    if dya > dyb:
+    if not (dya and dyb):
+        pass
+    elif dya > dyb:
         score_a += 1; notes_a.append("殖利率較高")
     elif dyb > dya:
         score_b += 1; notes_b.append("殖利率較高")
 
-    if score_a >= score_b:
+    if score_a == score_b:
+        rec_code, rec_name, rec_notes = "", "兩檔差不多", []
+    elif score_a > score_b:
         rec_code, rec_name, rec_notes = code_a, na, notes_a
     else:
         rec_code, rec_name, rec_notes = code_b, nb, notes_b
 
-    reason = "、".join(rec_notes) if rec_notes else "綜合評估略優"
+    reason = "、".join(rec_notes) if rec_notes else "查得到的項目沒有明顯差別"
 
     def pct_str(v):
         return f"{v:+.2f}%" if v is not None else "N/A"
@@ -7666,7 +7596,7 @@ async def _cmd_compare_v2(code_a: str, code_b: str, uid: str) -> list:
         f"{'本益比':<7}  {_s(pea, '.1f') if pea else 'N/A':<{col_w}}  {_s(peb, '.1f') if peb else 'N/A'}",
         f"{'殖利率':<7}  {_s(dya, '.2f')+'%' if dya else 'N/A':<{col_w}}  {_s(dyb, '.2f')+'%' if dyb else 'N/A'}",
         f"{'─' * 24}",
-        f"🤖 建議關注：{rec_code} {rec_name}",
+        f"領先項目較多：{rec_code} {rec_name}（只比上面幾項，不是買賣建議）",
         f"   原因：{reason}",
     ]
 
@@ -7948,6 +7878,10 @@ async def _cmd_vol(code: str, uid: str) -> list:
 
 # ── 功能 3: 多股票比較（3支以上）─────────────────────────────────────────────
 
+def _n(v, fmt: str, unit: str = "") -> str:
+    return "--" if v is None else f"{v:{fmt}}{unit}"
+
+
 async def _cmd_compare_multi(codes: list[str], uid: str) -> list:
     """/compare CODE1 CODE2 CODE3... — 多股比較"""
     import asyncio
@@ -7958,7 +7892,7 @@ async def _cmd_compare_multi(codes: list[str], uid: str) -> list:
             q  = await fetch_realtime_quote(code)
             kl = await fetch_kline(code)
             closes = [float(k.get("close", 0) or 0) for k in (kl or []) if k.get("close")]
-            ret_1m = 0.0
+            ret_1m = None
             if len(closes) >= 20:
                 ret_1m = (closes[-1] - closes[-20]) / closes[-20] * 100 if closes[-20] > 0 else 0
             # RSI
@@ -7967,28 +7901,36 @@ async def _cmd_compare_multi(codes: list[str], uid: str) -> list:
                 "code":    code,
                 "name":    q.get("name", code),
                 "price":   float(q.get("close") or q.get("price") or 0),
-                "chg":     float(q.get("change_pct") or 0),
+                "chg":     q.get("change_pct"),
                 "pe":      float(q.get("pe_ratio") or q.get("pe") or 0),
-                "ret_1m":  round(ret_1m, 2),
-                "rsi":     rsi,
+                "ret_1m":  ret_1m,
+                "rsi":     rsi if len(closes) > 14 else None,
             }
         except Exception as e:
-            return {"code": code, "name": code, "price": 0, "chg": 0, "pe": 0, "ret_1m": 0, "rsi": 50}
+            return {"code": code, "name": code, "price": 0, "chg": None, "pe": 0, "ret_1m": None, "rsi": None}
 
     results = await asyncio.gather(*[_get_stock_data(c) for c in codes])
+    from backend.services.report_screener import _fetch_rt_cache, _fund
+    try:
+        await _fetch_rt_cache()
+    except Exception as e:
+        logger.warning(f"[compare] fundamentals: {type(e).__name__}")
+    for r in results:
+        r["pe"] = r["pe"] or _fund["rows"].get(r["code"], {}).get("pe_ratio", 0)
 
     # 評分
     best_score, best_code = -1, codes[0]
     for r in results:
         sc = 0
-        if r["chg"] > 0: sc += 1
-        if r["ret_1m"] > 0: sc += 1
+        if (r["chg"] or 0) > 0: sc += 1
+        if (r["ret_1m"] or 0) > 0: sc += 1
         if 0 < r["pe"] < 20: sc += 1
-        if 40 < r["rsi"] < 70: sc += 1
+        if 40 < (r["rsi"] or 0) < 70: sc += 1
         r["score"] = sc
         if sc > best_score:
-            best_score = sc
-            best_code = r["code"]
+            best_score, best_code = sc, r["code"]
+        elif sc == best_score:
+            best_code = ""                  # 同分就不挑
 
     lines = [
         f"⚖️ 多股比較（{len(codes)} 支）",
@@ -8001,21 +7943,20 @@ async def _cmd_compare_multi(codes: list[str], uid: str) -> list:
         star = " ⭐" if r["code"] == best_code else ""
         lines.append(
             f"{r['code']:<6} {r['name'][:5]:<5} "
-            f"{r['price']:>8,.0f} "
-            f"{r['chg']:>+6.1f}% "
-            f"{r['ret_1m']:>+6.1f}% "
-            f"{r['pe']:>5.1f} "
-            f"{r['rsi']:>5.0f}"
+            f"{_n(r['price'] or None, ',.0f'):>8} "
+            f"{_n(r['chg'], '+.1f', '%'):>7} "
+            f"{_n(r['ret_1m'], '+.1f', '%'):>7} "
+            f"{_n(r['pe'] or None, '.1f'):>5} "
+            f"{_n(r['rsi'], '.0f'):>5}"
             f"{star}"
         )
 
-    winner = next((r for r in results if r["code"] == best_code), results[0])
+    winner = next((r for r in results if r["code"] == best_code), None)
     lines += [
         "─" * 32,
         f"",
-        f"🏆 AI推薦：{best_code} {winner['name']}",
-        f"   月漲幅 {winner['ret_1m']:+.1f}%，RSI {winner['rsi']:.0f}",
-        f"   PE {winner['pe']:.1f}，漲跌 {winner['chg']:+.2f}%",
+        f"⭐ 符合項目最多：{best_code} {winner['name']}" if winner and best_score > 0 else "符合的項目一樣多，分不出高下",
+        "（只數上面幾項，不是買賣建議；-- 表示沒有資料）",
     ]
 
     qr_args = []

@@ -82,11 +82,11 @@ async def _fetch_us_vix() -> dict:
         if not closes:
             return {"value": 0.0, "change": 0.0}
         current = closes[-1]
-        prev    = closes[-2] if len(closes) >= 2 else current
+        prev    = closes[-2] if len(closes) >= 2 else None
         return {
             "value":  round(current, 2),
-            "change": round(current - prev, 2),
-            "pct":    round((current - prev) / prev * 100, 2) if prev > 0 else 0,
+            "change": round(current - prev, 2) if prev else None,
+            "pct":    round((current - prev) / prev * 100, 2) if prev else None,
         }
     except Exception as e:
         logger.debug(f"[vix] US fetch: {e}")
@@ -173,10 +173,10 @@ def format_vix_report(data: dict) -> str:
     ts   = data["updated_at"]
 
     us_val = us.get("value", 0)
-    us_chg = us.get("change", 0)
+    us_chg = us.get("change")
     tw_val = tw.get("value", 0)
 
-    chg_icon = "⬆️" if us_chg > 0 else ("⬇️" if us_chg < 0 else "➡️")
+    chg = "（查不到前一日）" if us_chg is None else ("⬆️" if us_chg > 0 else "⬇️" if us_chg < 0 else "➡️") + f"{us_chg:+.2f}"
 
     def _level_bar(v: float) -> str:
         ratio = min(v / 50, 1.0)
@@ -187,7 +187,7 @@ def format_vix_report(data: dict) -> str:
         "😱 VIX 恐慌指數",
         "─" * 32,
         "",
-        f"🇺🇸 美國 VIX：{us_val:.2f}  {chg_icon}{us_chg:+.2f}",
+        f"🇺🇸 美國 VIX：{us_val:.2f}  {chg}",
         f"恐慌等級：{_level_bar(us_val)} {level}",
     ]
     if tw_val > 0:
@@ -211,6 +211,6 @@ def format_vix_report(data: dict) -> str:
         outlook,
         "",
         f"更新：{ts}",
-        "來源：CBOE / 台灣期交所",
+        "來源：CBOE（Yahoo Finance）",
     ]
     return "\n".join(lines)

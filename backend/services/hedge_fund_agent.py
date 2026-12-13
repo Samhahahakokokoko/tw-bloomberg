@@ -9,6 +9,8 @@ from typing import Literal
 import httpx
 from loguru import logger
 
+from ..utils.source_policy import no_data
+
 
 @dataclass
 class AgentDecision:
@@ -113,6 +115,7 @@ class AgentReport:
 
 async def run_agent_pipeline(uid: str = "system") -> AgentReport:
     """執行完整 10 步驟 AI 基金經理流程"""
+    no_data("AI 基金經理需要的評分與籌碼")
     date_str = datetime.now().strftime("%m/%d")
     report   = AgentReport(
         date=date_str, market_state="unknown",

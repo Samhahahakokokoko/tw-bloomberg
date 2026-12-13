@@ -64,7 +64,7 @@ async def scrape_all() -> list:
             logger.warning("[Scraper] 本次無新文章")
             return saved
 
-        api_key = getattr(settings, "anthropic_api_key", "") or ""
+        api_key = ""          # 經濟日報聲明內容不得用於 AI：只存標題與連結，不送任何模型
 
         async with AsyncSessionLocal() as db:
             for art in articles:

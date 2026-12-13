@@ -40,7 +40,7 @@ async def get_ai_natural_answer(question: str, uid: str) -> str:
             holdings = await portfolio_service.get_portfolio(db, uid)
         if holdings:
             h_lines = [f"- {h['stock_code']} {h.get('stock_name','')} "
-                       f"{h['shares']}股 損益{h.get('pnl_pct',0):+.1f}%"
+                       f"{h['shares']}股 " + ("損益未知" if h.get("price_missing") else f"損益{h.get('pnl_pct',0):+.1f}%")
                        for h in holdings[:8]]
             context_parts.append("【用戶持倉】\n" + "\n".join(h_lines))
     except Exception as e:

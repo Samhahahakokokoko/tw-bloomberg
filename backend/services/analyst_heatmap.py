@@ -152,7 +152,7 @@ def generate_heatmap_image(rows: list[dict]) -> Path:
                 elif key == "alpha":
                     agree = row["alpha_agree"]
                     ax.text(cx + cw / 2, cy,
-                            "✅" if agree else "❌",
+                            "✅" if agree else "—",
                             ha="center", va="center", fontsize=11)
 
             ax.plot([0, fig_w], [ry - row_h, ry - row_h], color=BORDER, lw=0.25)
@@ -254,7 +254,7 @@ async def _format_consensus_report(consensus_list: list) -> str:
         lines.append("")
         lines.append(c.to_line_text())
         if hasattr(c, "inst_flow") and c.inst_flow:
-            lines.append("外資確認：連買4日 ✅")
+            lines.append("法人近期買超 ✅")
         if hasattr(c, "alpha_agree") and c.alpha_agree:
             lines.append("Alpha系統：買進訊號 ✅")
         # 三重確認

@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from datetime import datetime, date
 from loguru import logger
 
+from ..utils.source_policy import no_data
+
 
 @dataclass
 class InsiderEvent:
@@ -58,42 +60,9 @@ async def get_insider_flow(stock_id: str) -> list[InsiderEvent]:
     except Exception as e:
         logger.debug(f"[insider_flow] db query failed: {e}")
 
-    # 若無資料，嘗試從公開資訊觀測站抓取（目前模擬）
     if not events:
-        events = await _fetch_mock_insider(stock_id)
-
+        no_data(f"{stock_id} 的董監持股")
     return events
-
-
-async def _fetch_mock_insider(stock_id: str) -> list[InsiderEvent]:
-    """模擬董監持股資料（實際版本應接入公開資訊觀測站 API）"""
-    try:
-        from .twse_service import fetch_realtime_quote
-        from .report_screener import all_screener
-
-        q    = await fetch_realtime_quote(stock_id)
-        name = q.get("name", stock_id) if q else stock_id
-
-        rows = all_screener(200)
-        hit  = next((r for r in rows if r.stock_id == stock_id), None)
-        if not hit:
-            return []
-
-        # 依籌碼狀況推斷董監動態
-        action = "buy" if hit.chip_5d > 0 else "sell"
-        shares = abs(int(hit.chip_5d / 100)) or 10
-        month  = datetime.now().strftime("%Y-%m")
-
-        return [InsiderEvent(
-            stock_id=stock_id, stock_name=name,
-            insider_name="主要董監事",
-            role="董事長",
-            action=action, shares=shares,
-            date_str=month,
-        )]
-    except Exception as e:
-        logger.warning(f"[insider_flow] mock failed: {e}")
-        return []
 
 
 def format_insider_list(events: list[InsiderEvent], stock_id: str) -> str:

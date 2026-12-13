@@ -18,7 +18,7 @@ from __future__ import annotations
 import logging
 import os
 import secrets
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Optional, TYPE_CHECKING
 
@@ -98,25 +98,24 @@ COLUMNS = [
     ("change_pct", "漲跌幅",         0.85),
     ("volume_k",   "成交量(張)",     0.90),
     ("chip_5d",    "法人買賣超",    1.05),
-    ("chip_20d",   "法人20日買賣",   1.05),
-    ("rev_yoy",    "年營收成長",     0.85),
-    ("eps_growth", "EPS成長",        0.78),
-    ("confidence", "AI綜合評分",     1.10),
-    ("stars",      "信心★",          0.82),
+    ("rev_yoy",    "月營收年增",     0.90),
+    ("pe_ratio",   "本益比",         0.80),
+    ("dividend_yield", "殖利率",     0.80),
+    ("confidence", "當日強弱",       1.10),
 ]
 
 COL_GROUPS = [
     ("股票",        1),
     ("盤面行情",    3),
-    ("法人籌碼",    2),
-    ("基本面",      2),
-    ("AI評分",      2),
+    ("法人籌碼",    1),
+    ("基本面",      3),
+    ("當日強弱",    1),
 ]
 
 # 底部圖例說明
 LEGEND_TEXT = (
-    "※ 欄位說明：法人籌碼=外資+投信買賣超（紅=買超/綠=賣超）"
-    " | 基本面=年營收/EPS年增率 | AI綜合=系統綜合評分0~100 | 信心★=建議力道"
+    "※ 法人=外資+投信買賣超（紅=買超/綠=賣超）"
+    " | 月營收年增、本益比、殖利率=證交所開放資料，--表示沒有資料 | 當日強弱=由漲跌與法人換算，沒有驗證過"
 )
 
 
@@ -216,7 +215,9 @@ def generate_report_image(
     # ── 表頭 ─────────────────────────────────────────────────────────────────
     ax.add_patch(FancyBboxPatch((0, y - hdr_h), fig_w, hdr_h,
                                 boxstyle="square,pad=0", lw=0, facecolor=BG_HEADER))
-    date_str = target_date.strftime("%Y-%m-%d")
+    from .report_screener import _rt_cache
+    days = {str(_rt_cache.get("prices", {}).get(r.stock_id, {}).get("date") or "") for r in stocks} - {""}
+    date_str = f"行情 {max(days)}" if days else target_date.strftime("%Y-%m-%d")
     ax.text(fig_w / 2, y - hdr_h / 2,
             f"族群連動選股  ▏  {group}  ▏  {date_str}",
             ha="center", va="center", fontsize=13, fontweight="bold",
@@ -301,7 +302,7 @@ def generate_report_image(
 
             # ── 成交量（張）────────────────────────────────────────────
             elif key == "volume_k":
-                vol_k = (row.volume or 0) / 1000
+                vol_k = row.volume or 0            # 已經是張
                 vol_str = f"{vol_k:,.0f}" if vol_k > 0 else "--"
                 ax.text(cx + cw / 2, cy,
                         vol_str,
@@ -318,9 +319,14 @@ def generate_report_image(
                         color=_chip_clr(val) if val != 0 else TXT_MUTED)
 
             # ── 基本面（年營收 / EPS 成長率）────────────────────────────
-            elif key in ("rev_yoy", "eps_growth"):
-                val      = row.rev_yoy if key == "rev_yoy" else row.eps_growth
-                lbl_pre  = "年增" if key == "rev_yoy" else "EPS"
+            elif key in ("pe_ratio", "dividend_yield"):
+                val = getattr(row, key) or 0
+                ax.text(cx + cw / 2, cy, (f"{val:.1f}" + ("%" if key == "dividend_yield" else "")) if val > 0 else "--",
+                        ha="center", va="center", fontsize=9, color=TXT_WHITE if val > 0 else TXT_MUTED)
+
+            elif key == "rev_yoy":
+                val      = row.rev_yoy
+                lbl_pre  = "年增"
                 fund_str = f"{lbl_pre}{_arrow(val)}{abs(val):.0f}%" if val != 0 else "--"
                 ax.text(cx + cw / 2, cy + 0.08,
                         fund_str,
@@ -329,7 +335,7 @@ def generate_report_image(
 
             # ── AI綜合評分（分數 + 進度條）────────────────────────────
             elif key == "confidence":
-                conf    = max(0, min(100, row.confidence))
+                conf    = max(0, min(100, row.model_score))
                 bar_clr = (CLR_UP if conf >= 75 else
                            "#FFAA00" if conf >= 55 else TXT_MUTED)
                 bx  = cx + 0.10
@@ -343,7 +349,7 @@ def generate_report_image(
                     boxstyle="round,pad=0.01", lw=0, facecolor=bar_clr))
                 # 評分數字（上方）
                 ax.text(cx + cw / 2, cy + 0.17,
-                        f"AI {conf:.0f}分",
+                        f"{conf:.0f}分",
                         ha="center", va="center", fontsize=8.5,
                         color=bar_clr, fontweight="bold")
 
@@ -380,7 +386,7 @@ def generate_report_image(
                 ha="left", va="center", fontsize=9, fontweight="bold", color=mclr)
 
     # 產生時間（右側）
-    gen_time = datetime.now().strftime("%m/%d %H:%M")
+    gen_time = (datetime.utcnow() + timedelta(hours=8)).strftime("%m/%d %H:%M")
     ax.text(fig_w - 0.15, y_foot - footer_h / 2,
             f"產生：{gen_time}",
             ha="right", va="center", fontsize=8, color=TXT_MUTED)
@@ -438,20 +444,14 @@ def generate_comparison_image(
                   ha="center", va="center", fontsize=9.5, fontweight="bold", color=TXT_WHITE)
 
     METRICS = [
-        ("收盤價(元)",    lambda r: f"{r.close:,.1f}",          None),
+        ("收盤價(元)",    lambda r: f"{r.close:,.1f}" if r.close else "--",          None),
         ("漲跌(%)",       lambda r: _fmt_pct(r.change_pct),     lambda r: r.change_pct),
         ("成交量(千張)",  lambda r: f"{r.volume/1000:,.0f}",    None),
         ("法人(張)",      lambda r: _fmt_chip(r.chip_5d) if r.chip_5d else "--",       lambda r: r.chip_5d),
-        ("20日法人(張)",  lambda r: _fmt_chip(r.chip_20d) if r.chip_20d else "--",      lambda r: r.chip_20d),
-        ("外資連買(日)",  lambda r: f"{r.foreign_buy_days:+d}日" if r.foreign_buy_days else "--", lambda r: r.foreign_buy_days),
-        ("營收YoY(%)",    lambda r: f"{_arrow(r.rev_yoy)}{abs(r.rev_yoy):.1f}%", lambda r: r.rev_yoy),
-        ("EPS成長(%)",    lambda r: f"{_arrow(r.eps_growth)}{abs(r.eps_growth):.1f}%", lambda r: r.eps_growth),
-        ("殖利率(%)",     lambda r: f"{r.dividend_yield:.1f}%", lambda r: r.dividend_yield),
-        ("本益比",        lambda r: f"{r.pe_ratio:.1f}",        None),
-        ("信心指數",      lambda r: f"{r.confidence:.0f}",      lambda r: r.confidence),
-        ("模型評分",      lambda r: f"{r.model_score:.0f}  {_stars(r.model_score)}", lambda r: r.model_score),
-        ("動能分",        lambda r: f"{r.momentum_score:.0f}",  lambda r: r.momentum_score),
-        ("價值分",        lambda r: f"{r.value_score:.0f}",     lambda r: r.value_score),
+        ("月營收年增(%)", lambda r: f"{_arrow(r.rev_yoy)}{abs(r.rev_yoy):.1f}%" if r.rev_yoy else "--", lambda r: r.rev_yoy or None),
+        ("殖利率(%)",     lambda r: f"{r.dividend_yield:.1f}%" if r.dividend_yield else "--", lambda r: r.dividend_yield or None),
+        ("本益比",        lambda r: f"{r.pe_ratio:.1f}" if r.pe_ratio else "--", None),
+        ("當日強弱",      lambda r: f"{r.model_score:.0f}" if r.close else "--", lambda r: r.model_score),
     ]
 
     rh = 14.8 / max(len(METRICS) + 1, 1)

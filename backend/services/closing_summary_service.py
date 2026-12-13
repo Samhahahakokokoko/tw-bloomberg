@@ -20,15 +20,18 @@ async def generate_closing_summary(uid: str) -> str:
             parts.append("─" * 16)
             parts.append("📊 自選股表現")
             for it in items[:5]:
-                chg   = it.get("change_pct", 0)
+                chg   = it.get("change_pct")
                 price = it.get("price", 0)
-                icon  = "🔴" if chg <= -2 else ("🟠" if chg < 0 else ("🟢" if chg >= 2 else "⚪"))
-                sign  = "+" if chg >= 0 else ""
-                sl    = " 🛑停損!" if it.get("sl_triggered") else ""
-                tp    = " 🎯目標!" if it.get("tp_triggered") else ""
+                if not price:
+                    parts.append(f"❔ {it['code']} {it['name']}  查無報價")
+                    continue
+                day   = "" if it["is_today"] else f"（{it['as_of'][5:] or '日期不明'} 收盤）"
+                icon  = "❔" if chg is None else "🔴" if chg <= -2 else ("🟠" if chg < 0 else ("🟢" if chg >= 2 else "⚪"))
+                sl    = " 🛑低於停損" if it.get("sl_triggered") else ""
+                tp    = " 🎯達到目標" if it.get("tp_triggered") else ""
                 parts.append(
                     f"{icon} {it['code']} {it['name']}  "
-                    f"{price:,.0f}元({sign}{chg:.1f}%){sl}{tp}"
+                    f"{price:,.2f}元" + ("（漲跌不明）" if chg is None else f"({chg:+.1f}%)") + f"{day}{sl}{tp}"
                 )
     except Exception as e:
         logger.debug(f"[closing_summary] watchlist: {e}")

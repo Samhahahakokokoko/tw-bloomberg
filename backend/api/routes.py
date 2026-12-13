@@ -209,6 +209,9 @@ async def ai_portfolio_analysis(db: AsyncSession = Depends(get_db)):
     holdings = await portfolio_service.get_portfolio(db)
     if not holdings:
         raise HTTPException(422, "庫存為空，請先新增持股")
+    note, holdings = portfolio_service.missing_note(holdings), portfolio_service.priced(holdings)
+    if not holdings:
+        raise HTTPException(503, "目前查不到任何持股的現價，先不分析")
 
     total_mv = sum(h["market_value"] for h in holdings)
     total_pnl = sum(h["pnl"] for h in holdings)
@@ -222,7 +225,7 @@ async def ai_portfolio_analysis(db: AsyncSession = Depends(get_db)):
             f"{h['shares']}股，成本 {h['cost_price']}，現價 {h['current_price']}，"
             f"損益 {h['pnl_pct']:+.1f}%，佔比 {weight:.1f}%"
         )
-    summary_lines.append(f"\n總成本: {total_cost:,.0f} / 總市值: {total_mv:,.0f} / 總損益: {total_pnl:+,.0f} ({total_pnl/total_cost*100:+.1f}%)")
+    summary_lines.append(f"\n總成本: {total_cost:,.0f} / 總市值: {total_mv:,.0f} / 總損益: {total_pnl:+,.0f} ({total_pnl/total_cost*100:+.1f}%)\n{note}")
 
     prompt = "\n".join(summary_lines) + """
 

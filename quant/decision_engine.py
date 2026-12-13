@@ -562,7 +562,6 @@ def _mock_data_for(rec) -> dict:
         if isinstance(rec, dict): return str(rec.get(attr, d) or d)
         return d
 
-    score = g("score", 0.5)
     # close：優先讀 rec 本身，再查 TWSE 即時快取，最後用 0（不用假值 100）
     close = g("close", 0.0)
     if close <= 0:
@@ -574,14 +573,13 @@ def _mock_data_for(rec) -> dict:
             close = 0.0
     return {
         "name":            gs("name"),
-        "rev_yoy":         g("rev_yoy",    score * 0.3),
-        "eps_growth":      g("eps_growth", score * 0.2),
-        "pe_ratio":        g("pe_ratio",   20),
-        "foreign_buy_days":g("foreign_days", 3),
-        "trust_net":       g("trust_net",  200),
-        "volume":          5_000_000,
+        "rev_yoy":         g("rev_yoy", 0),
+        "eps_growth":      g("eps_growth", 0),
+        "pe_ratio":        g("pe_ratio", 0),
+        "foreign_buy_days":g("foreign_days", 0),
+        "trust_net":       g("trust_net", 0),
+        "volume":          g("volume", 0),
         "close":           close,
-        "volatility":      0.02,
         "sector":          gs("sector"),
     }
 

@@ -22,6 +22,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
+from ..utils.source_policy import NoRealData, no_data
 from typing import Optional
 
 import numpy as np
@@ -217,7 +218,7 @@ _FIELD_DEFAULTS: dict = {
     "ma20_slope":        0.0,
     "consec_up":         0,
     "vol_20d_max":       0.0,
-    "intraday_range":    1.0,
+    "intraday_range":    0.0,
     "group_avg_change":  0.0,
     "breakout_pct":      0.0,
     "target_price":      0.0,
@@ -348,236 +349,46 @@ def compute_labels(row: StockRow) -> list[str]:
 # close/change_pct/volume 在執行期間會被 enrich_with_realtime() / async_all_screener()
 # 覆蓋為 TWSE 當日真實收盤。請勿將此處的 close 視為即時股價。
 _POOL_RAW: list[dict] = [
-    dict(stock_id="2330", name="台積電",   sector="半導體",
-         close=0,    change_pct=0, volume=0, chip_5d=+8500, chip_20d=+32000, foreign_buy_days=8,
-         rev_yoy=28.5,  rev_mom=5.2,  eps_growth=32.1, dividend_yield=2.5, pe_ratio=22,  eps_stability=0.92,
-         kd_weekly=72, ma20_slope=1.2, consec_up=6, vol_20d_max=34000, intraday_range=2.8, group_avg_change=3.5,
-         breakout_pct=2.1, target_price=0,
-         model_score=88, confidence=87, momentum_score=85, value_score=42, chip_score_v=82, tech_score=78, fundamental_score=86),
-    dict(stock_id="2454", name="聯發科",   sector="IC設計",
-         close=0,    change_pct=0, volume=0, chip_5d=+3200, chip_20d=+15000, foreign_buy_days=6,
-         rev_yoy=22.0,  rev_mom=8.1,  eps_growth=25.0, dividend_yield=3.5, pe_ratio=18,  eps_stability=0.78,
-         kd_weekly=68, ma20_slope=0.9, consec_up=3, vol_20d_max=20000, intraday_range=3.8, group_avg_change=3.5,
-         breakout_pct=3.5, target_price=0,
-         model_score=85, confidence=83, momentum_score=88, value_score=55, chip_score_v=75, tech_score=82, fundamental_score=78),
-    dict(stock_id="2303", name="聯電",     sector="半導體",
-         close=0,    change_pct=0, volume=0, chip_5d=-800,  chip_20d=+2000,  foreign_buy_days=-2,
-         rev_yoy=8.0,   rev_mom=-1.5, eps_growth=5.0,  dividend_yield=5.5, pe_ratio=14,  eps_stability=0.72,
-         kd_weekly=55, ma20_slope=0.1, consec_up=2, vol_20d_max=27000, intraday_range=1.8, group_avg_change=3.5,
-         breakout_pct=0.0, target_price=0,
-         model_score=62, confidence=60, momentum_score=52, value_score=68, chip_score_v=48, tech_score=55, fundamental_score=65),
-    dict(stock_id="3711", name="日月光投", sector="封裝測試",
-         close=0,    change_pct=0, volume=0, chip_5d=+550,  chip_20d=+3200,  foreign_buy_days=4,
-         rev_yoy=12.0,  rev_mom=2.8,  eps_growth=14.2, dividend_yield=4.2, pe_ratio=16,  eps_stability=0.80,
-         kd_weekly=64, ma20_slope=0.7, consec_up=4, vol_20d_max=9000, intraday_range=1.5, group_avg_change=3.5,
-         breakout_pct=1.2, target_price=0,
-         model_score=71, confidence=70, momentum_score=65, value_score=62, chip_score_v=60, tech_score=68, fundamental_score=70),
-    dict(stock_id="6770", name="力積電",   sector="半導體",
-         close=0,    change_pct=0, volume=0, chip_5d=+1200, chip_20d=+4500,  foreign_buy_days=3,
-         rev_yoy=15.2,  rev_mom=3.0,  eps_growth=18.5, dividend_yield=3.8, pe_ratio=17,  eps_stability=0.70,
-         kd_weekly=61, ma20_slope=0.5, consec_up=5, vol_20d_max=21000, intraday_range=2.2, group_avg_change=3.5,
-         breakout_pct=1.8, target_price=0,
-         model_score=74, confidence=72, momentum_score=72, value_score=58, chip_score_v=65, tech_score=70, fundamental_score=68),
-    dict(stock_id="6415", name="矽力-KY",  sector="散熱/電源",
-         close=0,    change_pct=0, volume=0, chip_5d=+2100, chip_20d=+8500,  foreign_buy_days=7,
-         rev_yoy=35.0,  rev_mom=9.5,  eps_growth=40.0, dividend_yield=1.8, pe_ratio=28,  eps_stability=0.88,
-         kd_weekly=78, ma20_slope=1.5, consec_up=7, vol_20d_max=5100, intraday_range=4.5, group_avg_change=4.2,
-         breakout_pct=4.2, target_price=0,
-         model_score=92, confidence=91, momentum_score=92, value_score=35, chip_score_v=88, tech_score=90, fundamental_score=90),
-    dict(stock_id="3552", name="同亨",     sector="散熱/電源",
-         close=0,    change_pct=0, volume=0, chip_5d=+800,  chip_20d=+3000,  foreign_buy_days=5,
-         rev_yoy=28.0,  rev_mom=6.0,  eps_growth=33.0, dividend_yield=2.2, pe_ratio=24,  eps_stability=0.82,
-         kd_weekly=73, ma20_slope=1.1, consec_up=6, vol_20d_max=3100, intraday_range=3.2, group_avg_change=4.2,
-         breakout_pct=3.8, target_price=0,
-         model_score=87, confidence=85, momentum_score=88, value_score=38, chip_score_v=80, tech_score=85, fundamental_score=84),
-    dict(stock_id="3450", name="聯鈞",     sector="散熱/電源",
-         close=0,    change_pct=0, volume=0, chip_5d=+400,  chip_20d=+1800,  foreign_buy_days=3,
-         rev_yoy=18.5,  rev_mom=4.0,  eps_growth=22.0, dividend_yield=3.5, pe_ratio=20,  eps_stability=0.75,
-         kd_weekly=65, ma20_slope=0.8, consec_up=5, vol_20d_max=4700, intraday_range=2.8, group_avg_change=4.2,
-         breakout_pct=2.5, target_price=0,
-         model_score=78, confidence=76, momentum_score=76, value_score=52, chip_score_v=65, tech_score=72, fundamental_score=74),
-    dict(stock_id="3231", name="緯創",     sector="伺服器",
-         close=0,    change_pct=0, volume=0, chip_5d=+3500, chip_20d=+12000, foreign_buy_days=9,
-         rev_yoy=42.0,  rev_mom=12.0, eps_growth=55.0, dividend_yield=2.8, pe_ratio=20,  eps_stability=0.82,
-         kd_weekly=80, ma20_slope=2.0, consec_up=8, vol_20d_max=24000, intraday_range=5.1, group_avg_change=5.0,
-         breakout_pct=5.1, target_price=0,
-         model_score=95, confidence=93, momentum_score=96, value_score=45, chip_score_v=92, tech_score=94, fundamental_score=92),
-    dict(stock_id="2382", name="廣達",     sector="伺服器",
-         close=0,    change_pct=0, volume=0, chip_5d=+5500, chip_20d=+22000, foreign_buy_days=10,
-         rev_yoy=38.5,  rev_mom=10.5, eps_growth=48.0, dividend_yield=3.2, pe_ratio=22,  eps_stability=0.85,
-         kd_weekly=76, ma20_slope=1.8, consec_up=7, vol_20d_max=31000, intraday_range=4.0, group_avg_change=5.0,
-         breakout_pct=4.2, target_price=0,
-         model_score=93, confidence=91, momentum_score=94, value_score=48, chip_score_v=90, tech_score=92, fundamental_score=90),
-    dict(stock_id="6669", name="緯穎",     sector="伺服器",
-         close=0,    change_pct=0, volume=0, chip_5d=+4800, chip_20d=+18000, foreign_buy_days=12,
-         rev_yoy=55.0,  rev_mom=15.0, eps_growth=70.0, dividend_yield=1.5, pe_ratio=32,  eps_stability=0.78,
-         kd_weekly=82, ma20_slope=2.5, consec_up=9, vol_20d_max=8200, intraday_range=6.2, group_avg_change=5.0,
-         breakout_pct=6.2, target_price=0,
-         model_score=96, confidence=94, momentum_score=98, value_score=28, chip_score_v=95, tech_score=96, fundamental_score=94),
-    dict(stock_id="0056", name="元大高股息", sector="ETF",
-         close=0,    change_pct=0, volume=0, chip_5d=+2000, chip_20d=+8000,  foreign_buy_days=2,
-         rev_yoy=8.5,   rev_mom=1.0,  eps_growth=6.0,  dividend_yield=7.5, pe_ratio=13,  eps_stability=0.92,
-         kd_weekly=58, ma20_slope=0.2, consec_up=3, vol_20d_max=85000, intraday_range=0.5, group_avg_change=1.5,
-         breakout_pct=0.3, target_price=0,
-         model_score=68, confidence=72, momentum_score=35, value_score=95, chip_score_v=55, tech_score=50, fundamental_score=88),
-    dict(stock_id="2412", name="中華電",   sector="電信",
-         close=0,    change_pct=0, volume=0, chip_5d=-100,  chip_20d=+500,   foreign_buy_days=-1,
-         rev_yoy=3.5,   rev_mom=0.5,  eps_growth=2.0,  dividend_yield=6.2, pe_ratio=22,  eps_stability=0.95,
-         kd_weekly=52, ma20_slope=0.0, consec_up=1, vol_20d_max=5400, intraday_range=0.4, group_avg_change=0.8,
-         breakout_pct=0.0, target_price=0,
-         model_score=55, confidence=60, momentum_score=28, value_score=88, chip_score_v=42, tech_score=45, fundamental_score=82),
-    dict(stock_id="2317", name="鴻海",     sector="電子製造",
-         close=0,    change_pct=0, volume=0, chip_5d=+2500, chip_20d=+9500,  foreign_buy_days=4,
-         rev_yoy=12.0,  rev_mom=3.5,  eps_growth=15.0, dividend_yield=4.8, pe_ratio=11,  eps_stability=0.75,
-         kd_weekly=62, ma20_slope=0.6, consec_up=4, vol_20d_max=54000, intraday_range=1.8, group_avg_change=2.5,
-         breakout_pct=1.2, target_price=0,
-         model_score=72, confidence=70, momentum_score=65, value_score=78, chip_score_v=68, tech_score=65, fundamental_score=72),
-    dict(stock_id="2884", name="玉山金",   sector="金融",
-         close=0,    change_pct=0, volume=0, chip_5d=+350,  chip_20d=+1200,  foreign_buy_days=1,
-         rev_yoy=5.0,   rev_mom=1.2,  eps_growth=4.5,  dividend_yield=5.8, pe_ratio=12,  eps_stability=0.88,
-         kd_weekly=54, ma20_slope=0.1, consec_up=2, vol_20d_max=17500, intraday_range=0.6, group_avg_change=1.2,
-         breakout_pct=0.5, target_price=0,
-         model_score=60, confidence=62, momentum_score=38, value_score=85, chip_score_v=48, tech_score=50, fundamental_score=80),
-    dict(stock_id="8299", name="群聯",     sector="IC設計",
-         close=0,    change_pct=0, volume=0, chip_5d=+1500, chip_20d=+5500,  foreign_buy_days=6,
-         rev_yoy=32.0,  rev_mom=8.5,  eps_growth=38.0, dividend_yield=4.0, pe_ratio=19,  eps_stability=0.80,
-         kd_weekly=74, ma20_slope=1.4, consec_up=5, vol_20d_max=8000, intraday_range=4.8, group_avg_change=4.5,
-         breakout_pct=4.8, target_price=0,
-         model_score=84, confidence=82, momentum_score=86, value_score=58, chip_score_v=78, tech_score=88, fundamental_score=82),
-    dict(stock_id="6269", name="台郡",     sector="電子零件",
-         close=0,    change_pct=0, volume=0, chip_5d=+620,  chip_20d=+2500,  foreign_buy_days=5,
-         rev_yoy=20.0,  rev_mom=5.5,  eps_growth=24.0, dividend_yield=3.2, pe_ratio=18,  eps_stability=0.76,
-         kd_weekly=70, ma20_slope=1.0, consec_up=5, vol_20d_max=9000, intraday_range=3.2, group_avg_change=3.8,
-         breakout_pct=3.2, target_price=0,
-         model_score=79, confidence=77, momentum_score=80, value_score=52, chip_score_v=70, tech_score=82, fundamental_score=76),
-    dict(stock_id="3529", name="力旺",     sector="IC設計",
-         close=0,    change_pct=0, volume=0, chip_5d=+1800, chip_20d=+7200,  foreign_buy_days=7,
-         rev_yoy=45.0,  rev_mom=12.0, eps_growth=52.0, dividend_yield=2.0, pe_ratio=35,  eps_stability=0.72,
-         kd_weekly=76, ma20_slope=1.6, consec_up=6, vol_20d_max=3700, intraday_range=5.5, group_avg_change=5.2,
-         breakout_pct=5.5, target_price=0,
-         model_score=89, confidence=87, momentum_score=92, value_score=30, chip_score_v=85, tech_score=90, fundamental_score=88),
-    dict(stock_id="6488", name="環球晶",   sector="半導體材料",
-         close=0,    change_pct=0, volume=0, chip_5d=+2200, chip_20d=+8800,  foreign_buy_days=5,
-         rev_yoy=18.0,  rev_mom=4.5,  eps_growth=22.0, dividend_yield=2.8, pe_ratio=20,  eps_stability=0.82,
-         kd_weekly=66, ma20_slope=0.9, consec_up=4, vol_20d_max=11800, intraday_range=2.8, group_avg_change=3.2,
-         breakout_pct=2.8, target_price=0,
-         model_score=80, confidence=78, momentum_score=78, value_score=50, chip_score_v=75, tech_score=76, fundamental_score=78),
-    dict(stock_id="2308", name="台達電",   sector="電源/散熱",
-         close=0,    change_pct=0, volume=0, chip_5d=+1800, chip_20d=+7500,  foreign_buy_days=4,
-         rev_yoy=15.0,  rev_mom=3.8,  eps_growth=18.0, dividend_yield=3.5, pe_ratio=21,  eps_stability=0.85,
-         kd_weekly=67, ma20_slope=0.8, consec_up=4, vol_20d_max=14500, intraday_range=2.5, group_avg_change=4.2,
-         breakout_pct=2.5, target_price=0,
-         model_score=78, confidence=76, momentum_score=76, value_score=58, chip_score_v=72, tech_score=74, fundamental_score=78),
-    dict(stock_id="2379", name="瑞昱",     sector="IC設計",
-         close=0,    change_pct=0, volume=0, chip_5d=+1200, chip_20d=+4800,  foreign_buy_days=5,
-         rev_yoy=25.0,  rev_mom=7.0,  eps_growth=30.0, dividend_yield=3.8, pe_ratio=17,  eps_stability=0.80,
-         kd_weekly=70, ma20_slope=1.1, consec_up=5, vol_20d_max=9500, intraday_range=3.8, group_avg_change=4.5,
-         breakout_pct=3.8, target_price=0,
-         model_score=83, confidence=81, momentum_score=84, value_score=60, chip_score_v=76, tech_score=82, fundamental_score=80),
-    dict(stock_id="1301", name="台塑",     sector="石化",
-         close=0,    change_pct=0, volume=0, chip_5d=-500,  chip_20d=-1200,  foreign_buy_days=-3,
-         rev_yoy=-5.0,  rev_mom=-2.0, eps_growth=-8.0, dividend_yield=6.5, pe_ratio=18,  eps_stability=0.65,
-         kd_weekly=38, ma20_slope=-0.5, consec_up=0, vol_20d_max=8500, intraday_range=1.2, group_avg_change=-1.2,
-         breakout_pct=0.0, target_price=0,
-         model_score=38, confidence=40, momentum_score=22, value_score=72, chip_score_v=28, tech_score=30, fundamental_score=45),
-    dict(stock_id="2002", name="中鋼",     sector="鋼鐵",
-         close=0,    change_pct=0, volume=0, chip_5d=-800,  chip_20d=-2500,  foreign_buy_days=-2,
-         rev_yoy=-3.0,  rev_mom=-1.0, eps_growth=-5.0, dividend_yield=5.8, pe_ratio=16,  eps_stability=0.60,
-         kd_weekly=42, ma20_slope=-0.3, consec_up=0, vol_20d_max=33000, intraday_range=1.0, group_avg_change=-0.8,
-         breakout_pct=0.0, target_price=0,
-         model_score=42, confidence=44, momentum_score=25, value_score=70, chip_score_v=30, tech_score=35, fundamental_score=48),
-    dict(stock_id="2409", name="友達",     sector="面板",
-         close=0,    change_pct=0, volume=0, chip_5d=+200,  chip_20d=+800,   foreign_buy_days=1,
-         rev_yoy=2.0,   rev_mom=0.5,  eps_growth=1.5,  dividend_yield=4.2, pe_ratio=15,  eps_stability=0.55,
-         kd_weekly=50, ma20_slope=0.1, consec_up=2, vol_20d_max=44000, intraday_range=1.0, group_avg_change=1.0,
-         breakout_pct=0.7, target_price=0,
-         model_score=50, confidence=52, momentum_score=40, value_score=60, chip_score_v=42, tech_score=48, fundamental_score=50),
-    # ── 擴充：AI/機器人/其他主流族群 ──────────────────────────────────────────
-    dict(stock_id="3661", name="世芯-KY",  sector="IC設計",
-         close=0,    change_pct=0, volume=0, chip_5d=+3200, chip_20d=+12000, foreign_buy_days=10,
-         rev_yoy=62.0,  rev_mom=16.0, eps_growth=75.0, dividend_yield=0.5, pe_ratio=45,  eps_stability=0.70,
-         kd_weekly=81, ma20_slope=2.2, consec_up=8, vol_20d_max=5800, intraday_range=6.0, group_avg_change=5.5,
-         breakout_pct=6.0, target_price=0,
-         model_score=94, confidence=92, momentum_score=97, value_score=22, chip_score_v=93, tech_score=95, fundamental_score=92),
-    dict(stock_id="6547", name="南電",     sector="PCB",
-         close=0,    change_pct=0, volume=0, chip_5d=+1500, chip_20d=+6000,  foreign_buy_days=6,
-         rev_yoy=28.0,  rev_mom=7.0,  eps_growth=35.0, dividend_yield=1.8, pe_ratio=28,  eps_stability=0.78,
-         kd_weekly=72, ma20_slope=1.2, consec_up=5, vol_20d_max=7000, intraday_range=3.8, group_avg_change=3.5,
-         breakout_pct=3.5, target_price=0,
-         model_score=83, confidence=81, momentum_score=85, value_score=40, chip_score_v=80, tech_score=82, fundamental_score=82),
-    dict(stock_id="2049", name="上銀",     sector="機器人",
-         close=0,    change_pct=0, volume=0, chip_5d=+2200, chip_20d=+8500,  foreign_buy_days=7,
-         rev_yoy=22.0,  rev_mom=6.5,  eps_growth=28.0, dividend_yield=2.5, pe_ratio=30,  eps_stability=0.75,
-         kd_weekly=74, ma20_slope=1.4, consec_up=6, vol_20d_max=8200, intraday_range=4.5, group_avg_change=4.5,
-         breakout_pct=4.2, target_price=0,
-         model_score=82, confidence=80, momentum_score=84, value_score=45, chip_score_v=78, tech_score=80, fundamental_score=80),
-    dict(stock_id="1590", name="亞德客-KY",sector="機器人",
-         close=0,    change_pct=0, volume=0, chip_5d=+1800, chip_20d=+7200,  foreign_buy_days=5,
-         rev_yoy=18.0,  rev_mom=5.0,  eps_growth=22.0, dividend_yield=2.8, pe_ratio=26,  eps_stability=0.82,
-         kd_weekly=70, ma20_slope=1.0, consec_up=4, vol_20d_max=5000, intraday_range=4.0, group_avg_change=4.5,
-         breakout_pct=3.8, target_price=0,
-         model_score=79, confidence=77, momentum_score=80, value_score=50, chip_score_v=74, tech_score=78, fundamental_score=78),
-    dict(stock_id="2356", name="英業達",   sector="伺服器",
-         close=0,    change_pct=0, volume=0, chip_5d=+3500, chip_20d=+14000, foreign_buy_days=8,
-         rev_yoy=32.0,  rev_mom=8.5,  eps_growth=38.0, dividend_yield=4.5, pe_ratio=12,  eps_stability=0.80,
-         kd_weekly=73, ma20_slope=1.1, consec_up=5, vol_20d_max=27000, intraday_range=3.0, group_avg_change=5.0,
-         breakout_pct=2.8, target_price=0,
-         model_score=80, confidence=78, momentum_score=82, value_score=70, chip_score_v=78, tech_score=76, fundamental_score=80),
-    dict(stock_id="3443", name="創意電子", sector="IC設計",
-         close=0,    change_pct=0, volume=0, chip_5d=+2000, chip_20d=+8000,  foreign_buy_days=7,
-         rev_yoy=38.0,  rev_mom=9.0,  eps_growth=45.0, dividend_yield=1.5, pe_ratio=35,  eps_stability=0.72,
-         kd_weekly=76, ma20_slope=1.6, consec_up=6, vol_20d_max=4300, intraday_range=4.8, group_avg_change=5.5,
-         breakout_pct=4.5, target_price=0,
-         model_score=86, confidence=84, momentum_score=88, value_score=32, chip_score_v=82, tech_score=86, fundamental_score=85),
-    dict(stock_id="6230", name="超眾",     sector="散熱/電源",
-         close=0,    change_pct=0, volume=0, chip_5d=+1200, chip_20d=+4800,  foreign_buy_days=5,
-         rev_yoy=42.0,  rev_mom=12.0, eps_growth=50.0, dividend_yield=1.2, pe_ratio=32,  eps_stability=0.75,
-         kd_weekly=78, ma20_slope=1.8, consec_up=7, vol_20d_max=3600, intraday_range=5.5, group_avg_change=4.2,
-         breakout_pct=5.2, target_price=0,
-         model_score=88, confidence=86, momentum_score=90, value_score=28, chip_score_v=82, tech_score=88, fundamental_score=86),
-    dict(stock_id="2357", name="華碩",     sector="電子製造",
-         close=0,    change_pct=0, volume=0, chip_5d=+900,  chip_20d=+3500,  foreign_buy_days=3,
-         rev_yoy=12.0,  rev_mom=3.0,  eps_growth=15.0, dividend_yield=4.5, pe_ratio=14,  eps_stability=0.78,
-         kd_weekly=62, ma20_slope=0.6, consec_up=3, vol_20d_max=9200, intraday_range=2.0, group_avg_change=2.5,
-         breakout_pct=1.8, target_price=0,
-         model_score=70, confidence=68, momentum_score=65, value_score=72, chip_score_v=60, tech_score=65, fundamental_score=72),
-    dict(stock_id="2395", name="研華",     sector="工業電腦",
-         close=0,    change_pct=0, volume=0, chip_5d=+800,  chip_20d=+3200,  foreign_buy_days=4,
-         rev_yoy=15.0,  rev_mom=4.0,  eps_growth=18.0, dividend_yield=3.5, pe_ratio=22,  eps_stability=0.85,
-         kd_weekly=65, ma20_slope=0.8, consec_up=4, vol_20d_max=4600, intraday_range=2.5, group_avg_change=3.0,
-         breakout_pct=2.2, target_price=0,
-         model_score=74, confidence=72, momentum_score=72, value_score=62, chip_score_v=65, tech_score=70, fundamental_score=75),
-    dict(stock_id="2882", name="國泰金",   sector="金融",
-         close=0,    change_pct=0, volume=0, chip_5d=+500,  chip_20d=+2000,  foreign_buy_days=2,
-         rev_yoy=8.0,   rev_mom=1.5,  eps_growth=6.0,  dividend_yield=5.5, pe_ratio=13,  eps_stability=0.88,
-         kd_weekly=55, ma20_slope=0.2, consec_up=2, vol_20d_max=21000, intraday_range=1.0, group_avg_change=1.2,
-         breakout_pct=0.8, target_price=0,
-         model_score=62, confidence=64, momentum_score=42, value_score=82, chip_score_v=50, tech_score=55, fundamental_score=80),
-    dict(stock_id="4904", name="遠傳",     sector="電信",
-         close=0,    change_pct=0, volume=0, chip_5d=+200,  chip_20d=+800,   foreign_buy_days=1,
-         rev_yoy=5.0,   rev_mom=1.0,  eps_growth=4.0,  dividend_yield=5.8, pe_ratio=18,  eps_stability=0.90,
-         kd_weekly=52, ma20_slope=0.1, consec_up=1, vol_20d_max=6000, intraday_range=0.6, group_avg_change=0.8,
-         breakout_pct=0.5, target_price=0,
-         model_score=58, confidence=60, momentum_score=35, value_score=85, chip_score_v=45, tech_score=48, fundamental_score=82),
-    dict(stock_id="00878", name="國泰永續高股息", sector="ETF",
-         close=0,    change_pct=0, volume=0, chip_5d=+5000, chip_20d=+20000, foreign_buy_days=5,
-         rev_yoy=9.0,   rev_mom=1.0,  eps_growth=7.0,  dividend_yield=7.2, pe_ratio=12,  eps_stability=0.95,
-         kd_weekly=56, ma20_slope=0.1, consec_up=3, vol_20d_max=115000, intraday_range=0.4, group_avg_change=1.5,
-         breakout_pct=0.3, target_price=0,
-         model_score=65, confidence=68, momentum_score=30, value_score=95, chip_score_v=60, tech_score=50, fundamental_score=90),
-    dict(stock_id="0050", name="元大台灣50", sector="ETF",
-         close=0,    change_pct=0, volume=0, chip_5d=+8000, chip_20d=+32000, foreign_buy_days=4,
-         rev_yoy=10.0,  rev_mom=2.0,  eps_growth=8.0,  dividend_yield=3.5, pe_ratio=15,  eps_stability=0.98,
-         kd_weekly=60, ma20_slope=0.5, consec_up=3, vol_20d_max=33000, intraday_range=1.5, group_avg_change=2.0,
-         breakout_pct=1.2, target_price=0,
-         model_score=72, confidence=74, momentum_score=55, value_score=75, chip_score_v=65, tech_score=62, fundamental_score=85),
+    dict(stock_id="2330", name="台積電", sector="半導體"),
+    dict(stock_id="2454", name="聯發科", sector="IC設計"),
+    dict(stock_id="2303", name="聯電", sector="半導體"),
+    dict(stock_id="3711", name="日月光投", sector="封裝測試"),
+    dict(stock_id="6770", name="力積電", sector="半導體"),
+    dict(stock_id="6415", name="矽力-KY", sector="散熱/電源"),
+    dict(stock_id="3552", name="同亨", sector="散熱/電源"),
+    dict(stock_id="3450", name="聯鈞", sector="散熱/電源"),
+    dict(stock_id="3231", name="緯創", sector="伺服器"),
+    dict(stock_id="2382", name="廣達", sector="伺服器"),
+    dict(stock_id="6669", name="緯穎", sector="伺服器"),
+    dict(stock_id="0056", name="元大高股息", sector="ETF"),
+    dict(stock_id="2412", name="中華電", sector="電信"),
+    dict(stock_id="2317", name="鴻海", sector="電子製造"),
+    dict(stock_id="2884", name="玉山金", sector="金融"),
+    dict(stock_id="8299", name="群聯", sector="IC設計"),
+    dict(stock_id="6269", name="台郡", sector="電子零件"),
+    dict(stock_id="3529", name="力旺", sector="IC設計"),
+    dict(stock_id="6488", name="環球晶", sector="半導體材料"),
+    dict(stock_id="2308", name="台達電", sector="電源/散熱"),
+    dict(stock_id="2379", name="瑞昱", sector="IC設計"),
+    dict(stock_id="1301", name="台塑", sector="石化"),
+    dict(stock_id="2002", name="中鋼", sector="鋼鐵"),
+    dict(stock_id="2409", name="友達", sector="面板"),
+    dict(stock_id="3661", name="世芯-KY", sector="IC設計"),
+    dict(stock_id="6547", name="南電", sector="PCB"),
+    dict(stock_id="2049", name="上銀", sector="機器人"),
+    dict(stock_id="1590", name="亞德客-KY", sector="機器人"),
+    dict(stock_id="2356", name="英業達", sector="伺服器"),
+    dict(stock_id="3443", name="創意電子", sector="IC設計"),
+    dict(stock_id="6230", name="超眾", sector="散熱/電源"),
+    dict(stock_id="2357", name="華碩", sector="電子製造"),
+    dict(stock_id="2395", name="研華", sector="工業電腦"),
+    dict(stock_id="2882", name="國泰金", sector="金融"),
+    dict(stock_id="4904", name="遠傳", sector="電信"),
+    dict(stock_id="00878", name="國泰永續高股息", sector="ETF"),
+    dict(stock_id="0050", name="元大台灣50", sector="ETF"),
 ]
 
-# 上表的籌碼是寫死的示範數字，一律歸零：沒有真實法人資料就顯示「--」
-for _d in _POOL_RAW:
-    _d.update(chip_5d=0, chip_20d=0, foreign_buy_days=0)
-
-
+# 只有代號、名稱、族群；價格、籌碼、基本面一律來自公開資料，沒有就是沒有
 def _iso_day(d) -> str:
     """'1151211' 或 '20261211' → '2026-12-11'"""
     d = str(d or "")
@@ -599,6 +410,42 @@ _RT_TTL_SECONDS = 300   # 5 分鐘快取
 _tpex_last_prices: dict = {}
 
 
+_fund: dict = {"day": None, "rows": {}}
+
+
+async def _fetch_fund(client) -> None:
+    """證交所開放資料：本益比、殖利率、月營收年增率、產業別。上櫃沒有就不顯示。"""
+    today = datetime.now().date()
+    if _fund["day"] == today:
+        return
+    rows: dict[str, dict] = {}
+
+    def num(v) -> float:
+        try:
+            return float(str(v or "").replace(",", ""))
+        except ValueError:
+            return 0.0
+    ok = 0
+    for path, code_key, fields in (
+            ("exchangeReport/BWIBBU_ALL", "Code", {"pe_ratio": "PEratio", "dividend_yield": "DividendYield"}),
+            ("opendata/t187ap05_L", "公司代號", {"rev_yoy": "營業收入-去年同月增減(%)", "rev_mom": "營業收入-上月比較增減(%)"})):
+        try:
+            r = await client.get(f"https://openapi.twse.com.tw/v1/{path}")
+            r.raise_for_status()
+            for x in r.json():
+                d = rows.setdefault(unify_ticker_format(x.get(code_key, "")), {})
+                d.update({k: round(num(x.get(f)), 2) for k, f in fields.items()})
+                if x.get("產業別"):
+                    d["industry"], d["rev_month"] = x["產業別"], str(x.get("資料年月", ""))
+            ok += 1
+        except Exception as e:
+            _log.warning("[fund] %s: %s", path, type(e).__name__)
+    if rows:
+        _fund["rows"] = rows
+    if ok == 2:
+        _fund["day"] = today
+
+
 async def _fetch_rt_cache() -> dict:
     """
     [FIX-1] 從 TWSE OpenAPI 批次抓取所有上市股票的今日收盤/量/法人。
@@ -615,6 +462,7 @@ async def _fetch_rt_cache() -> dict:
     try:
         import httpx
         async with httpx.AsyncClient(timeout=20, follow_redirects=True) as client:
+            await _fetch_fund(client)
 
             # ── 收盤 / 量 ─────────────────────────────────────────────────
             try:
@@ -802,37 +650,12 @@ async def enrich_with_realtime(rows: list[StockRow]) -> list[StockRow]:
     chips  = cache.get("chips",  {})
 
     for row in rows:
-        code = unify_ticker_format(row.stock_id)
-        old_close = row.close
-
-        if code in prices:
-            p = prices[code]
-            if p["close"] > 0:                   # API 有成交才覆蓋
-                row.close      = p["close"]
-                row.change_pct = p["change_pct"]
-                row.volume     = p["volume"]
-                row._data_source = "twse_live"
-                ScreenerLogger.log_enrich(code, old_close, row.close, "twse_live")
-            else:
-                row._data_source = "pool(no_trade)"
+        live = _live_row(unify_ticker_format(row.stock_id), prices, chips, row.day_rank)
+        if live:
+            row.__dict__.update({**live.__dict__, "tags": row.tags})
         else:
-            ScreenerLogger.log_unknown_ticker(code, "not in STOCK_DAY_ALL")
-            row._data_source = "pool_only"
-
-        if code in chips:
-            c = chips[code]
-            today_inst = c["foreign_net"] + c["trust_net"]   # 外資 + 投信
-            if today_inst != 0:
-                row.chip_5d = today_inst   # 用今日法人覆蓋 5d 欄位
-        else:
-            row.chip_5d = row.chip_20d = row.foreign_buy_days = 0      # 沒有真實籌碼，不留示範數字
-
-        # 每次覆蓋真實資料後，重新計算衍生欄位
-        if row.vol_20d_max > 100:
-            row.vol_ratio = row.volume / (row.vol_20d_max / 1.8)
-        row.ret_5d_approx   = row.change_pct / 100 * 2.0 + row.ma20_slope * 0.005
-        row.foreign_net_5d  = row.chip_5d
-
+            row._data_source = "no_trade"
+            row.close = row.change_pct = row.volume = row.chip_5d = row.chip_20d = row.foreign_net_5d = 0.0
     return rows
 
 
@@ -849,136 +672,77 @@ def _build_rows(raw_list: list[dict]) -> list[StockRow]:
 
 # ── 篩選器 ───────────────────────────────────────────────────────────────────
 
-def momentum_screener(limit: int = 50) -> list[StockRow]:
-    """動能選股：快取暖時用全市場，否則用靜態池"""
-    rows = all_screener(limit * 4)  # 先取較多，再按動能排序
-    rows.sort(key=lambda r: r.momentum_score * 0.6 + r.change_pct * 2.0, reverse=True)
+def _live_row(code: str, prices: dict, chips: dict, rank: int = 99) -> Optional[StockRow]:
+    """一檔股票的真實資料；沒有收盤價就回傳 None。分數只由當日漲跌與法人買賣超換算。"""
+    p = prices.get(code) or {}
+    close = float(p.get("close", 0) or 0)
+    if close <= 0:
+        return None
+    chg, known, c = float(p.get("change_pct", 0) or 0), _POOL_FUNDAMENTAL.get(code, {}), chips.get(code) or {}
+    inst = float((c.get("foreign_net", 0) or 0) + (c.get("trust_net", 0) or 0))
+    fund = _fund["rows"].get(code, {})
+    mom = max(0, min(100, 50 + chg * 5))
+    chip = max(0, min(100, 50 + inst / 500)) if inst else mom          # 沒有籌碼就只看漲跌
+    return safe_build_row({
+        "stock_id": code, "name": known.get("name") or p.get("name") or code,
+        "sector": known.get("sector") or _CODE_SECTOR.get(code) or fund.get("industry") or "其他",
+        "close": close, "change_pct": chg, "volume": float(p.get("volume", 0) or 0), "chip_5d": inst,
+        "momentum_score": mom, "chip_score_v": chip, "model_score": round((mom + chip) / 2, 1),
+        **{k: fund.get(k, 0.0) for k in ("rev_yoy", "rev_mom", "dividend_yield", "pe_ratio")},
+        "_data_source": "twse_live"}, rank=rank)
+
+
+def _market_rows(cache: dict, limit: int) -> list[StockRow]:
+    """全市場普通股（4 位數字），成交量 200 張以上。"""
+    rows = [r for code in cache.get("prices", {}) if re.match(r"^[1-9]\d{3}$", code)
+            and (r := _live_row(code, cache["prices"], cache.get("chips", {}))) and r.volume >= 200]
+    rows.sort(key=lambda r: r.model_score * 0.6 + max(0, r.change_pct) * 0.4, reverse=True)
     return rows[:limit]
+
+
+_AI_SECTORS = {"伺服器", "IC設計", "散熱/電源", "電源/散熱", "半導體", "AI", "機器人"}
+
+
+def _pick(t: str, rows: list[StockRow], sector: str = "") -> list[StockRow]:
+    """依類型篩選排序。需要的真實資料沒有時，回傳空清單或明說，不拿別的數字頂替。"""
+    if t == "momentum":
+        return sorted(rows, key=lambda r: r.change_pct, reverse=True)
+    if t == "value":
+        return sorted((r for r in rows if r.dividend_yield > 0 and r.pe_ratio > 0), key=lambda r: r.dividend_yield, reverse=True)
+    if t == "chip":
+        rows = [r for r in rows if r.chip_5d]
+        if not rows:
+            no_data("法人買賣超")
+        return sorted(rows, key=lambda r: r.chip_5d, reverse=True)
+    if t == "breakout":
+        no_data("技術突破（歷史高點）")
+    if t in ("ai", "ai族群"):
+        return [r for r in rows if r.sector in _AI_SECTORS]
+    if t == "sector":
+        sec = (sector or "半導體").strip().lower()
+        return [r for r in rows if sec in r.sector.lower() or r.sector.lower() in sec]
+    return rows
+
+
+def momentum_screener(limit: int = 50) -> list[StockRow]:
+    return _pick("momentum", all_screener(5000))[:limit]
 
 
 def value_screener(limit: int = 50) -> list[StockRow]:
-    """存股/價值選股：快取暖時用全市場"""
-    rows = all_screener(limit * 4)
-    rows.sort(
-        key=lambda r: r.dividend_yield * 0.5 + r.eps_stability * 40 + r.value_score * 0.3,
-        reverse=True,
-    )
-    return rows[:limit]
+    return _pick("value", all_screener(5000))[:limit]
 
 
 def chip_screener(limit: int = 50) -> list[StockRow]:
-    """籌碼選股：快取暖時用全市場"""
-    rows = all_screener(limit * 4)
-    rows.sort(
-        key=lambda r: r.chip_score_v * 0.5 + r.foreign_buy_days * 2.5 + r.chip_5d / 500,
-        reverse=True,
-    )
-    return rows[:limit]
+    return _pick("chip", all_screener(5000))[:limit]
 
 
 def breakout_screener(limit: int = 50) -> list[StockRow]:
-    pool = sorted(_POOL_RAW,
-                  key=lambda d: d["breakout_pct"] * 3.0 + d["kd_weekly"] * 0.3 + d["tech_score"] * 0.3,
-                  reverse=True)
-    return _build_rows(pool[:limit])
-
-
-def ai_screener(limit: int = 50) -> list[StockRow]:
-    ai_sectors = {"伺服器", "IC設計", "散熱/電源", "電源/散熱", "半導體"}
-    pool = sorted(
-        [d for d in _POOL_RAW if d["sector"] in ai_sectors],
-        key=lambda d: d["model_score"] + d["momentum_score"] * 0.5,
-        reverse=True,
-    )
-    return _build_rows(pool[:limit])
-
-
-def sector_screener(sector: str, limit: int = 50) -> list[StockRow]:
-    sector_lower = sector.strip().lower()
-    pool = [d for d in _POOL_RAW
-            if sector_lower in d["sector"].lower() or d["sector"].lower() in sector_lower]
-    if not pool:
-        _log.warning("[SectorScreener] no match for sector=%r, returning all", sector)
-        pool = list(_POOL_RAW)
-    pool = sorted(pool, key=lambda d: d["model_score"], reverse=True)
-    return _build_rows(pool[:limit])
+    return _pick("breakout", all_screener(5000))[:limit]
 
 
 def all_screener(limit: int = 50) -> list[StockRow]:
-    """
-    全維度選股。
-    若 TWSE 即時快取已暖（由 async_all_screener 或 _fetch_rt_cache 填充），
-    自動展開為全市場動態池；否則使用靜態 MASTER_POOL。
-    """
-    prices = _rt_cache.get("prices", {})
-    chips  = _rt_cache.get("chips",  {})
-
-    if prices:
-        # ── 快取已暖：動態建構全市場池 ─────────────────────────────────────
-        rows: list[StockRow] = []
-        import re as _re
-        for code, price_data in prices.items():
-            # 只保留台股普通股（4位數字，1-9開頭），排除權證(6位)、ETF(00開頭)、債券
-            if not _re.match(r'^[1-9]\d{3}$', code):
-                continue
-            close      = float(price_data.get("close", 0) or 0)
-            change_pct = float(price_data.get("change_pct", 0) or 0)
-            volume     = float(price_data.get("volume", 0) or 0)
-            name       = str(price_data.get("name", code) or code)
-            if close <= 0 or volume < 200:
-                continue
-
-            chip_data   = chips.get(code, {})
-            foreign_net = int(chip_data.get("foreign_net", 0) or 0)
-            trust_net   = int(chip_data.get("trust_net",   0) or 0)
-            chip_5d     = foreign_net + trust_net
-
-            fundamental = _POOL_FUNDAMENTAL.get(code, {})
-            chip_score  = max(0, min(60, 50 + chip_5d / 500))
-            mom_score   = max(0, min(100, 50 + change_pct * 5))
-
-            d = {
-                "stock_id":    code,
-                "name":        fundamental.get("name", name),
-                "sector":      fundamental.get("sector", _SECTOR_KEYWORDS.get(code, "其他")),
-                "close":       close,
-                "change_pct":  change_pct,
-                "volume":      volume,
-                "chip_5d":     float(chip_5d),
-                "chip_20d":    0.0,
-                "foreign_buy_days": 0,
-                "rev_yoy":         fundamental.get("rev_yoy",        0.0),
-                "rev_mom":         fundamental.get("rev_mom",         0.0),
-                "eps_growth":      fundamental.get("eps_growth",      0.0),
-                "dividend_yield":  fundamental.get("dividend_yield",  0.0),
-                "pe_ratio":        fundamental.get("pe_ratio",        20.0),
-                "eps_stability":   fundamental.get("eps_stability",   0.5),
-                "kd_weekly":       fundamental.get("kd_weekly",       50.0),
-                "ma20_slope":      fundamental.get("ma20_slope",      change_pct * 0.1),
-                "consec_up":       fundamental.get("consec_up",       1 if change_pct > 0 else 0),
-                "vol_20d_max":     fundamental.get("vol_20d_max",     volume * 1.5),
-                "intraday_range":  fundamental.get("intraday_range",  abs(change_pct)),
-                "momentum_score":  fundamental.get("momentum_score",  mom_score),
-                "chip_score_v":    fundamental.get("chip_score_v",    chip_score),
-                "tech_score":      fundamental.get("tech_score",      mom_score * 0.8),
-                "fundamental_score": fundamental.get("fundamental_score", 50.0),
-                "model_score":     fundamental.get("model_score",     round(mom_score * 0.4 + chip_score * 0.4 + 20, 1)),
-                "confidence":      fundamental.get("confidence",      50.0),
-                "_data_source":    "twse_live" if fundamental else "twse_dynamic",
-            }
-            rows.append(safe_build_row(d))
-
-        if rows:
-            rows.sort(
-                key=lambda r: r.model_score * 0.6 + max(0, r.change_pct) * 0.4,
-                reverse=True,
-            )
-            _log.debug("[all_screener] dynamic universe=%d returning top %d", len(rows), min(limit, len(rows)))
-            return rows[:limit]
-
-    # ── 快取未暖：TWSE 資料尚未載入，回傳空清單（不回傳假股價）────────────────
-    _log.warning("[all_screener] cache cold — TWSE data not loaded yet, returning empty list")
-    return []
+    """全市場；快取還沒有資料就是空清單，不回傳假股價。"""
+    return _market_rows(_rt_cache, limit)
 
 
 def favorites_screener(stock_ids: list[str]) -> list[StockRow]:
@@ -1070,22 +834,26 @@ async def custom_screener(conditions: str, api_key: str = "") -> list[StockRow]:
     raw_conditions = conditions
     conditions = _to_half_width(conditions).lower().strip()
 
-    pool = list(_POOL_RAW)
+    pool = await async_all_screener(5000)
     filters_applied: list[str] = []
 
     # ── 套用所有條件 regex ────────────────────────────────────────────────
     for pattern, field, op in _CONDITION_PATTERNS:
         m = re.search(pattern, conditions)
+        if m and field in _NO_SOURCE:
+            no_data(_NO_SOURCE[field])
+        if m and field in ("rev_yoy", "dividend_yield", "pe_ratio"):
+            pool = [d for d in pool if getattr(d, field)]          # 沒有資料的不算符合
 
         if op == "positive" and re.search(pattern, conditions):
             before = len(pool)
-            pool = [d for d in pool if d.get(field, 0) > 0]
+            pool = [d for d in pool if getattr(d, field) > 0]
             filters_applied.append(f"{field}>0 (kept {len(pool)}/{before})")
             continue
 
         if op == "negative" and re.search(pattern, conditions):
             before = len(pool)
-            pool = [d for d in pool if d.get(field, 0) < 0]
+            pool = [d for d in pool if getattr(d, field) < 0]
             filters_applied.append(f"{field}<0 (kept {len(pool)}/{before})")
             continue
 
@@ -1100,39 +868,27 @@ async def custom_screener(conditions: str, api_key: str = "") -> list[StockRow]:
         before = len(pool)
 
         if op == "gte":
-            pool = [d for d in pool if d.get(field, 0) >= val]
+            pool = [d for d in pool if getattr(d, field) >= val]
         elif op == "lte":
-            pool = [d for d in pool if d.get(field, 0) <= val]
+            pool = [d for d in pool if getattr(d, field) <= val]
         elif op == "lte_neg":
-            pool = [d for d in pool if d.get(field, 0) <= -val]
+            pool = [d for d in pool if getattr(d, field) <= -val]
 
         filters_applied.append(f"{field} {op} {val} (kept {len(pool)}/{before})")
 
-    # ── 族群關鍵字 ───────────────────────────────────────────────────────
     for sector, keywords in _SECTOR_KEYWORDS.items():
         if any(kw in conditions for kw in keywords):
-            before = len(pool)
-            pool = [d for d in pool if d["sector"] == sector]
-            if pool:  # 只在有結果時套用
-                filters_applied.append(f"sector={sector} (kept {len(pool)}/{before})")
-            else:
-                pool = list(_POOL_RAW)  # 族群無結果時 rollback
-                _log.warning("[custom] sector filter %r gave 0 results, rolled back", sector)
+            pool = _pick("sector", pool, sector)
+            filters_applied.append(f"sector={sector} (kept {len(pool)})")
             break
 
-    # ── [FIX-3] fallback：改為按 model_score 排序，不再回傳全部未排序 ──
     if not filters_applied:
-        _log.warning("[custom] no condition matched for: %r, returning top by model_score", raw_conditions)
-    elif not pool:
-        _log.warning("[custom] all filters left 0 results, returning top20 by model_score")
-        pool = sorted(_POOL_RAW, key=lambda d: d["model_score"], reverse=True)
+        raise NoRealData("看不懂這個條件。可以用：漲幅、跌幅、殖利率、本益比、營收年增、法人買超、族群名稱")
+    _log.info("[custom] conditions=%r filters=%s result=%d", raw_conditions, filters_applied, min(len(pool), 20))
+    return pool[:20]
 
-    pool = sorted(pool, key=lambda d: d["model_score"], reverse=True)
 
-    _log.info("[custom] conditions=%r filters=%s result=%d",
-              raw_conditions, filters_applied, min(len(pool), 20))
-
-    return _build_rows(pool[:20])
+_NO_SOURCE = {"eps_growth": "EPS 成長", "foreign_buy_days": "外資連續買賣天數", "breakout_pct": "技術突破（歷史高點）"}
 
 
 # ── 篩選器統一入口 ────────────────────────────────────────────────────────────
@@ -1157,54 +913,9 @@ async def async_run_screener(
         ScreenerLogger.log_call(t, "", rows)
         return rows
 
-    # 所有其他類型：拉取完整即時市場池（最多 500 支）
-    all_rows = await async_all_screener(limit=max(500, limit * 10))
-
-    if t == "momentum":
-        all_rows.sort(
-            key=lambda r: r.momentum_score * 0.6 + max(0, r.change_pct) * 2.0,
-            reverse=True,
-        )
-    elif t == "value":
-        all_rows.sort(
-            key=lambda r: r.dividend_yield * 0.5 + r.eps_stability * 40 + r.value_score * 0.3,
-            reverse=True,
-        )
-    elif t == "chip":
-        all_rows.sort(
-            key=lambda r: r.chip_score_v * 0.5 + r.foreign_buy_days * 2.5 + r.chip_5d / 500,
-            reverse=True,
-        )
-    elif t == "breakout":
-        all_rows.sort(
-            key=lambda r: r.breakout_pct * 3.0 + r.kd_weekly * 0.3 + r.tech_score * 0.3,
-            reverse=True,
-        )
-    elif t in ("ai", "ai族群"):
-        ai_sectors = {"伺服器", "IC設計", "散熱/電源", "電源/散熱", "半導體", "AI", "機器人"}
-        ai_rows = [r for r in all_rows if r.sector in ai_sectors]
-        if ai_rows:
-            ai_rows.sort(
-                key=lambda r: r.model_score * 0.6 + r.momentum_score * 0.4,
-                reverse=True,
-            )
-            ScreenerLogger.log_call(t, "", ai_rows)
-            return ai_rows[:limit]
-        # AI 族群在全市場池中無符合 → 回退 model_score 排序
-        all_rows.sort(key=lambda r: r.model_score, reverse=True)
-    elif t == "sector":
-        sec = (sector or "半導體").strip().lower()
-        sec_rows = [r for r in all_rows if sec in r.sector.lower() or r.sector.lower() in sec]
-        if sec_rows:
-            sec_rows.sort(key=lambda r: r.model_score, reverse=True)
-            ScreenerLogger.log_call(t, sector, sec_rows)
-            return sec_rows[:limit]
-        all_rows.sort(key=lambda r: r.model_score, reverse=True)
-    else:
-        pass  # "all" — async_all_screener 已按 model_score 排序
-
-    ScreenerLogger.log_call(t, sector, all_rows[:5])
-    return all_rows[:limit]
+    rows = _pick(t, await async_all_screener(5000), sector)[:limit]
+    ScreenerLogger.log_call(t, sector, rows[:5])
+    return rows
 
 
 def run_screener(
@@ -1219,25 +930,7 @@ def run_screener(
     新程式請改用 await async_run_screener() 以確保股價正確。
     """
     t = screen_type.lower().strip()
-    rows: list[StockRow]
-
-    if t == "momentum":
-        rows = momentum_screener(limit)
-    elif t == "value":
-        rows = value_screener(limit)
-    elif t == "chip":
-        rows = chip_screener(limit)
-    elif t == "breakout":
-        rows = breakout_screener(limit)
-    elif t in ("ai", "ai族群"):
-        rows = ai_screener(limit)
-    elif t == "sector":
-        rows = sector_screener(sector or "半導體", limit)
-    elif t == "favorites":
-        rows = favorites_screener(stock_ids or [])
-    else:
-        rows = all_screener(limit)
-
+    rows = favorites_screener(stock_ids or []) if t == "favorites" else _pick(t, all_screener(5000), sector)[:limit]
     ScreenerLogger.log_call(t, sector, rows)
     return rows
 
@@ -1296,7 +989,7 @@ _POOL_FUNDAMENTAL: dict[str, dict] = {
 }
 
 # 族群分類（供未在 MASTER_POOL 的股票使用）
-_SECTOR_KEYWORDS: dict[str, str] = {
+_CODE_SECTOR: dict[str, str] = {
     "2330": "半導體", "2303": "半導體", "2379": "IC設計", "2454": "IC設計",
     "3711": "封裝測試", "6770": "半導體", "6488": "半導體材料",
     "2382": "伺服器", "6669": "伺服器", "3231": "伺服器",
@@ -1321,85 +1014,7 @@ async def async_all_screener(limit: int = 300) -> list[StockRow]:
 
     比 all_screener() 多出幾百支有效交易股票。
     """
-    cache  = await _fetch_rt_cache()
-    prices = cache.get("prices", {})
-    chips  = cache.get("chips",  {})
-
-    if not prices:
-        _log.warning("[async_screener] TWSE cache empty — no live prices available, returning empty")
-        return []
-
-    rows: list[StockRow] = []
-
-    import re as _re
-    for code, price_data in prices.items():
-        # 只保留台股普通股（4位數字，1-9開頭），排除權證(6位)、ETF(00開頭)、債券
-        if not _re.match(r'^[1-9]\d{3}$', code):
-            continue
-        close      = float(price_data.get("close", 0) or 0)
-        change_pct = float(price_data.get("change_pct", 0) or 0)
-        volume     = float(price_data.get("volume", 0) or 0)    # 張
-        name       = str(price_data.get("name", code) or code)
-
-        if close <= 0 or volume < 200:   # 過濾停牌、極低流動性
-            continue
-
-        chip_data   = chips.get(code, {})
-        foreign_net = int(chip_data.get("foreign_net", 0) or 0)
-        trust_net   = int(chip_data.get("trust_net",   0) or 0)
-        chip_5d     = foreign_net + trust_net
-
-        # 從 MASTER_POOL 合併基本面資料
-        fundamental = _POOL_FUNDAMENTAL.get(code, {})
-
-        # 技術面估算（只有即時資料時）
-        # 漲幅 × 3 + 法人買超強度 → 綜合動能分
-        chip_score = max(0, min(60, 50 + chip_5d / 500))
-        mom_score  = max(0, min(100, 50 + change_pct * 5))
-        model_score = mom_score * 0.4 + chip_score * 0.4 + 20  # base 20
-
-        d = {
-            "stock_id":    code,
-            "name":        fundamental.get("name", name),
-            "sector":      fundamental.get("sector", _SECTOR_KEYWORDS.get(code, "其他")),
-            "close":       close,
-            "change_pct":  change_pct,
-            "volume":      volume,
-            "chip_5d":     float(chip_5d),
-            "chip_20d":    0.0,
-            "foreign_buy_days": 0,
-            # 基本面：有 MASTER_POOL 資料就用，否則 50（中性）
-            "rev_yoy":         fundamental.get("rev_yoy",        0.0),
-            "rev_mom":         fundamental.get("rev_mom",         0.0),
-            "eps_growth":      fundamental.get("eps_growth",      0.0),
-            "dividend_yield":  fundamental.get("dividend_yield",  0.0),
-            "pe_ratio":        fundamental.get("pe_ratio",        20.0),
-            "eps_stability":   fundamental.get("eps_stability",   0.5),
-            "kd_weekly":       fundamental.get("kd_weekly",       50.0),
-            "ma20_slope":      fundamental.get("ma20_slope",      change_pct * 0.1),
-            "consec_up":       fundamental.get("consec_up",       1 if change_pct > 0 else 0),
-            "vol_20d_max":     fundamental.get("vol_20d_max",     volume * 1.5),
-            "intraday_range":  fundamental.get("intraday_range",  abs(change_pct)),
-            "momentum_score":  fundamental.get("momentum_score",  mom_score),
-            "chip_score_v":    fundamental.get("chip_score_v",    chip_score),
-            "tech_score":      fundamental.get("tech_score",      mom_score * 0.8),
-            "fundamental_score": fundamental.get("fundamental_score", 50.0),
-            "model_score":     fundamental.get("model_score",     round(model_score, 1)),
-            "confidence":      fundamental.get("confidence",      50.0),
-            "_data_source":    "twse_live" if fundamental else "twse_dynamic",
-        }
-        rows.append(safe_build_row(d))
-
+    rows = _market_rows(await _fetch_rt_cache(), limit)
     if not rows:
-        _log.warning("[async_screener] no rows built, fallback to static pool")
-        return all_screener(limit)
-
-    # 排序：model_score × 0.6 + 漲幅貢獻 × 0.4
-    rows.sort(
-        key=lambda r: r.model_score * 0.6 + max(0, r.change_pct) * 0.4,
-        reverse=True,
-    )
-
-    _log.info("[async_screener] universe=%d, returning top %d", len(rows), min(limit, len(rows)))
-    ScreenerLogger.log_call("async_all", "", rows[:5])
-    return rows[:limit]
+        _log.warning("[async_screener] no live prices available, returning empty")
+    return rows

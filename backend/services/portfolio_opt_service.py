@@ -30,7 +30,7 @@ async def _fetch_portfolio_opt(uid: str) -> dict:
     # 1. 取得持倉
     try:
         async with AsyncSessionLocal() as db:
-            holdings = await portfolio_service.get_portfolio(db, uid)
+            holdings = portfolio_service.priced(await portfolio_service.get_portfolio(db, uid))
     except Exception as e:
         logger.debug(f"[portopt] get_portfolio {uid}: {e}")
         holdings = []
