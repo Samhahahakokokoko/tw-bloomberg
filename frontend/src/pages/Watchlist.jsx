@@ -140,8 +140,8 @@ export default function Watchlist() {
                     <span className="text-terminal-muted text-xs ml-2">{item.stock_name}</span>
                   </div>
                   <div className="text-xs">
-                    {item.sl_triggered && <span className="text-terminal-red">觸及停損 {item.stop_loss}</span>}
-                    {item.tp_triggered && <span className="text-terminal-green">觸及目標 {item.target_price}</span>}
+                    {item.sl_triggered && <span className="text-terminal-red">最近成交價低於停損 {item.stop_loss}</span>}
+                    {item.tp_triggered && <span className="text-terminal-green">最近成交價達到目標 {item.target_price}</span>}
                   </div>
                 </div>
                 <div className="text-right">

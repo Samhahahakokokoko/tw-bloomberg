@@ -25,6 +25,7 @@ class BreadthSnapshot:
     strong_pct:     float = 0.0   # 強勢股佔比 %（change > 0）
     breadth_score:  float = 50.0  # 綜合廣度評分 0~100
     warning:        bool  = False # 廣度惡化警告
+    markets:       str = ""
 
     @property
     def advance_decline_ratio(self) -> float:
@@ -35,7 +36,7 @@ class BreadthSnapshot:
         arrow = "▲" if self.advance_decline_ratio >= 0.5 else "▼"
         warn  = "  ⚠️ 廣度惡化" if self.warning else ""
         return (
-            f"📊 市場廣度{warn}（{self.date} 收盤）\n"
+            f"📊 市場廣度{warn}（{self.date} 收盤，{self.markets}）\n"
             f"  上漲 {self.advances} / 下跌 {self.declines}（成交 200 張以上）\n"
             f"  強勢股佔比 {self.strong_pct:.0f}%\n"
             f"  廣度評分 {self.breadth_score:.0f}/100"
@@ -54,6 +55,7 @@ async def calculate_breadth() -> BreadthSnapshot:
         snap.date = max((p.get("date") or "" for p in prices.values()), default="")
         # 兩個市場更新時間不同，只算同一天的
         rows = _market_rows({**cache, "prices": {k: p for k, p in prices.items() if p.get("date") == snap.date}}, 5000) if snap.date else []
+        snap.markets = "＋".join(sorted({prices[r.stock_id].get("market", "") for r in rows}))
         if not rows:
             no_data("市場廣度")
 
@@ -147,7 +149,7 @@ async def run_breadth_check():
             f" warning={snap.warning}"
         )
         from .report_screener import is_today
-        if snap.warning and is_today(snap.date):      # 昨天的跌不當成今天的警告
+        if snap.warning and is_today(snap.date) and snap.markets == "上市＋上櫃":      # 昨天的、或只有一個市場的，都不當成今天全市場的警告
             await push_breadth_warning(snap)
     except Exception as e:
         logger.error(f"[market_breadth] run failed: {e}")

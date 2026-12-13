@@ -224,7 +224,7 @@ def test_impossible_timestamps_are_rejected():
 def test_conclusions_may_not_carry_figures():
     for ok in ("萬一跌破就停手", "千萬不要追高", "大陸與零售數據一致轉弱，參考第四季財報", "三大法人若一起賣，先退一步", "先等指數站回 20 日線", "觀察 3 天", "外資態度一致"):
         assert ac.no_figures(ok), ok
-    for bad in ("外資賣超 80 億", "外資賣超八十億", "跌破 39,424", "跌五成", "上漲 3%", "看１２３", "預估上漲三個百分點", "300月營收", "上看壹萬點", "看三百", "翻倍", "上看萬八", "挑戰千二", "守住萬一", "目標十七", "看二零二五", "上看一一", "上看①", "目標Ⅷ", "十分之一機會", "看參萬", "萬一點", "目標 500日高"):
+    for bad in ("外資賣超 80 億", "外資賣超八十億", "跌破 39,424", "跌五成", "上漲 3%", "看１２３", "預估上漲三個百分點", "300月營收", "上看壹萬點", "看三百", "翻倍", "上看萬八", "挑戰千二", "守住萬一", "目標十七", "看二零二五", "上看一一", "上看①", "目標Ⅷ", "十分之一機會", "看參萬", "萬一點", "目標 500日高", "萬一 點", "每股 30日圓"):
         assert not ac.no_figures(bad), bad
 
 
@@ -776,7 +776,7 @@ def test_video_gap_allowance_is_one_frame():
 
 
 def _cache(day, **over):
-    return {"prices": {str(1000 + i): {"close": 10.0, "change_pct": -6.0, "change": -0.6, "volume": 500, "name": "甲", "date": day, **over} for i in range(50)}, "chips": {}}
+    return {"prices": {str(1000 + i): {"close": 10.0, "change_pct": -6.0, "change": -0.6, "volume": 500, "name": "甲", "date": day, "market": "上市" if i % 2 else "上櫃", **over} for i in range(50)}, "chips": {}}
 
 
 def test_yesterdays_selloff_is_never_pushed_as_todays(monkeypatch):
@@ -921,3 +921,26 @@ def test_watchlist_item_of_someone_else_cannot_be_deleted():
 
 def test_source_guard_has_no_off_switch():
     assert "environ" not in (src := (ROOT / "backend/utils/source_policy.py").read_text(encoding="utf-8")) and "getenv" not in src
+
+
+def test_one_market_alone_never_triggers_the_breadth_warning(monkeypatch):
+    from backend.services import market_breadth as mb, report_screener as rs
+    today = dj.now_tpe().date().isoformat()
+
+    async def cache(): return _cache(today, market="上市")
+    async def push(s): raise AssertionError("pushed")
+    monkeypatch.setattr(rs, "_fetch_rt_cache", cache)
+    monkeypatch.setattr(mb, "push_breadth_warning", push)
+    go(mb.run_breadth_check())
+    snap = go(mb.calculate_breadth())
+    assert snap.warning and "上市" in snap.summary_text() and "上櫃" not in snap.summary_text()
+
+
+def test_missing_open_high_low_are_unknown():
+    from backend.services import twse_service as tw
+    q = tw._normalize_twse_quote({"ClosingPrice": "10", "OpeningPrice": "--", "HighestPrice": "11"})
+    assert "open" not in q and "low" not in q and q["high"] == 11
+
+
+def test_news_outage_is_not_reported_as_no_news():
+    assert "也可能抓不到" in ac.make_brief("d", "", "", "", [], "")

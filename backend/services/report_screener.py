@@ -498,6 +498,7 @@ async def _fetch_rt_cache() -> dict:
                         prices[code] = {
                             "close":      close,
                             **_change(item.get("ClosingPrice"), item.get("Change")),
+                            "market":     "上市",
                             **lots(item.get("TradeVolume")),   # 股 → 張（整數）
                             "name":       str(item.get("Name", "") or ""),
                             "date":       _iso_day(item.get("Date")),
@@ -597,6 +598,7 @@ async def _fetch_rt_cache() -> dict:
                         entry = {
                             "close":      close,
                             **_change(item.get("Close"), item.get("Change")),
+                            "market":     "上櫃",
                             **lots(item.get("TradingShares")),   # 股 → 張
                             "name":       str(item.get("CompanyName", "") or ""),
                             "date":       _iso_day(item.get("Date")),

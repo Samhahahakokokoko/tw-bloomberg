@@ -13,6 +13,7 @@ import asyncio
 import json
 import os
 import re
+import threading
 import unicodedata
 from datetime import datetime, timedelta
 
@@ -32,6 +33,7 @@ DEBATE_TIME = timedelta(minutes=12)                               # 留給新聞
 PAUSE = 62                                                       # 免費額度以分鐘計算
 STANCES = ("觀望", "等待確認", "偏多", "偏空")
 _lock = asyncio.Lock()
+_mem_lock = threading.Lock()
 
 
 class CouncilError(RuntimeError):
@@ -57,9 +59,10 @@ def load() -> dict:
         return _mem
     d = read_json(data_file(FILE), {})
     part = lambda k: {a: b for a, b in d[k].items() if isinstance(b, dict)} if isinstance(d, dict) and isinstance(d.get(k), dict) else {}   # noqa: E731
-    if _mem is None:                # 讀檔這段時間裡可能已經存了更新的
-        _mem = {"videos": part("videos"), "days": part("days")}
-    return _mem
+    with _mem_lock:
+        if _mem is None:                # 讀檔這段時間裡可能已經存了更新的
+            _mem = {"videos": part("videos"), "days": part("days")}
+        return _mem
 
 
 def peek() -> dict:
@@ -70,7 +73,8 @@ def peek() -> dict:
 def _save(d: dict, today: str) -> None:
     old = (datetime.fromisoformat(today) - timedelta(days=14)).date().isoformat()
     global _mem
-    _mem = d
+    with _mem_lock:
+        _mem = d
     write_json(data_file(FILE), {"videos": {k: v for k, v in d["videos"].items() if v.get("day", "") >= old},
                                  "days": {k: v for k, v in d["days"].items() if k >= old}})
 
@@ -86,9 +90,9 @@ def clean(s, limit: int = 90) -> str:
     return "" if _PROMO.search(s) else s if len(s) <= limit else s[:limit - 1] + "…"
 
 
-_PERIOD = re.compile(r"(?<!\d)((5|10|20|60|120|240)\s*(日線|日均線)|\d{1,2}\s*(日|天|週|周|個月|分鐘)|(1[0-2]|[1-9])\s*月)")
+_PERIOD = re.compile(r"(?<!\d)((5|10|20|60|120|240)\s*(日線|日均線)|\d{1,2}\s*(日(?![圓元幣])|天|週|周|個月|分鐘)|(1[0-2]|[1-9])\s*月)")
 # 這些詞裡的「一、二、三、十、百、千、萬」不是數字；先拿掉，剩下任何數字字元都不准（①、Ⅷ、壹、參、１ 也算）
-_WORDS = re.compile(r"(?<![一-鿿])萬一(?!點|元|塊)|千萬(?=不|別|要)|進一步|[單統唯]一|一[旦致定般樣直些起路步波邊面]|另?一方面?|另一|之一|第一[季時]|第[一二三四]季|[上下]一[個週季]|三大法人|三角|兩[方者邊岸]|"
+_WORDS = re.compile(r"(?<![一-鿿])萬一(?!\s*[點元塊圓])|千萬(?=不|別|要)|進一步|[單統唯]一|一[旦致定般樣直些起路步波邊面]|另?一方面?|另一|之一|第一[季時]|第[一二三四]季|[上下]一[個週季]|三大法人|三角|兩[方者邊岸]|"
                     r"零售|零組件|陸[股資續]|大陸|參[考與數加]|百貨|什麼")
 
 
@@ -230,7 +234,7 @@ async def read_video(c: httpx.AsyncClient, budget: Budget, vid: str, length: int
     return out
 
 
-CHECK = 3          # 判斷「讀完」的規則版本；舊規則存下來的要重讀
+CHECK = 4          # 判斷「讀完」的規則版本；舊規則存下來的要重讀
 
 
 def _read(v: dict | None) -> bool:
@@ -390,7 +394,7 @@ def make_brief(day: str, market: str, night: str, watch: str, vids: list[dict], 
     for v in vids:
         parts.append(f"分析師 {v['name']}（{v['title']}，整支讀完{'，有招攬會員' if v['promotes'] else ''}）大盤看法：{v['view']}\n"
                      + "\n".join("- " + x for x in v["points"] + v["levels"] + v["stocks"]))
-    parts.append("官方公告與新聞稿重點：\n" + news if news else "官方公告與新聞稿：今天沒有新的")
+    parts.append("官方公告與新聞稿重點：\n" + news if news else "官方公告與新聞稿：今天沒有讀到（可能沒有新的，也可能抓不到），不要當成沒有消息")
     return "\n\n".join(p for p in parts if p)[:24000]
 
 

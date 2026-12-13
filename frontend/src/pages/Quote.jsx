@@ -96,7 +96,7 @@ export default function Quote() {
               ].map(([label, val]) => (
                 <div key={label} className="flex justify-between py-1 border-b border-terminal-border/30">
                   <span>{label}</span>
-                  <span className="text-terminal-text">{val}</span>
+                  <span className="text-terminal-text">{val ?? "—"}</span>
                 </div>
               ))}
             </div>

@@ -290,6 +290,12 @@ def lots(shares) -> dict:
     return {"volume": int(s) // 1000} if s.isdigit() else {}
 
 
+def _px(key: str, v) -> dict:
+    """開高低沒有數字就不給，不當成 0 元。"""
+    p = _safe_float(v)
+    return {key: p} if p else {}
+
+
 def _change(price, change) -> dict:
     """漲跌欄位看不懂（--、空白、X）就不給，不當成平盤。"""
     try:
@@ -306,9 +312,9 @@ def _normalize_twse_quote(item: dict) -> dict:
         "code": item.get("Code", ""),
         "name": item.get("Name", ""),
         "price": _safe_float(item.get("ClosingPrice")),
-        "open": _safe_float(item.get("OpeningPrice")),
-        "high": _safe_float(item.get("HighestPrice")),
-        "low": _safe_float(item.get("LowestPrice")),
+        **_px("open", item.get("OpeningPrice")),
+        **_px("high", item.get("HighestPrice")),
+        **_px("low", item.get("LowestPrice")),
         **lots(item.get("TradeVolume")),
         **_change(item.get("ClosingPrice"), item.get("Change")),
         "date": date,
@@ -329,9 +335,9 @@ def _normalize_tpex_quote(item: dict) -> dict:
         "code": item.get("SecuritiesCompanyCode", ""),
         "name": item.get("CompanyName", ""),
         "price": _safe_float(item.get("Close")),
-        "open": _safe_float(item.get("Open")),
-        "high": _safe_float(item.get("High")),
-        "low": _safe_float(item.get("Low")),
+        **_px("open", item.get("Open")),
+        **_px("high", item.get("High")),
+        **_px("low", item.get("Low")),
         **lots(item.get("TradingShares")),
         **_change(item.get("Close"), item.get("Change")),
         "date": date,
