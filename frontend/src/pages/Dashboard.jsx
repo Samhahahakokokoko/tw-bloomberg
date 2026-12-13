@@ -87,7 +87,7 @@ export default function Dashboard() {
               <PriceTag value={market.change} pct={market.change_pct} />
             </div>
           ) : marketErr ? (
-            <div className="text-terminal-red text-xs">⚠️ API 連線失敗</div>
+            <div className="text-terminal-red text-xs">⚠️ 目前查不到大盤資料</div>
           ) : (
             <div className="text-terminal-muted text-sm">載入中...</div>
           )}

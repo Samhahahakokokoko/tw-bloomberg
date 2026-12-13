@@ -16,7 +16,7 @@ async def run_market_scan() -> dict:
     """執行全市場掃描，回傳三大榜單"""
     global _cache, _cache_ts
     now = time.time()
-    if _cache and now - _cache_ts < _TTL:
+    if _cache and _cache["markets"] == "上市＋上櫃" and now - _cache_ts < _TTL:      # 缺一個市場的結果不重複使用
         return _cache
 
     result = await _do_scan()
@@ -51,6 +51,7 @@ async def _do_scan() -> dict:
     from .twse_service import _change, lots
     day = max((_iso_day(s.get("Date")) for s in all_raw), default="")
     all_raw = [s for s in all_raw if _iso_day(s.get("Date")) == day]      # 只排同一天
+    has = [n for n, k in (("上市", "Code"), ("上櫃", "SecuritiesCompanyCode")) if any(s.get(k) for s in all_raw)]
 
     def calc_chg_pct(item):
         return _change(item.get("ClosingPrice") or item.get("Close"), item.get("Change")).get("change_pct")
@@ -87,6 +88,7 @@ async def _do_scan() -> dict:
         "gainers": gainers,
         "volume":  by_vol,
         "date":    day,
+        "markets": "＋".join(has),
         "ts":      time.strftime("%H:%M"),
     }
 
@@ -97,7 +99,7 @@ def _parse_int(v) -> int:
 
 
 def format_scan_report(data: dict) -> str:
-    lines = [f"🔍 市場掃描（{data.get('date') or '日期不明'} 收盤）", "─" * 30]
+    lines = [f"🔍 市場掃描（{data.get('date') or '日期不明'} 收盤，{data.get('markets') or '市場不明'}）", "─" * 30]
 
     lines += ["", "🚀 漲幅前10名"]
     for i, s in enumerate(data.get("gainers", []), 1):
@@ -133,7 +135,8 @@ async def push_scan_to_subscribers() -> None:
     try:
         data = await run_market_scan()
         from .report_screener import is_today
-        if not is_today(data["date"]):      # 還沒有今天的收盤就不推
+        if not is_today(data["date"]) or data["markets"] != "上市＋上櫃":      # 兩個市場今天的收盤都到齊才推
+            logger.info(f"[market_scan] not pushed: {data['date']} {data['markets']}")
             return
         text = format_scan_report(data)
 

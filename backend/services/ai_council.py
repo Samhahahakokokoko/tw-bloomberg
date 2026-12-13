@@ -94,7 +94,7 @@ def clean(s, limit: int = 90) -> str:
 _PERIOD = re.compile(r"(?<!\d)((5|10|20|60|120|240)\s*(日線|日均線)|\d{1,2}\s*(日(?!\s*[圓圆圎円元幣币塊块])|天|週|周|個月|分鐘)|(1[0-2]|[1-9])\s*月)")
 # 這些詞裡的「一、二、三、十、百、千、萬」不是數字；先拿掉，剩下任何數字字元都不准（①、Ⅷ、壹、參、１ 也算）
 _WORDS = re.compile(r"(?<![一-鿿])萬一(?!\s*[點点元圓圆圎円塊块])|千萬(?=不|別|要)|進一步|[單統唯]一|一[旦致定般樣直些起路步波邊面]|另?一方面?|另一|之一|第一[季時]|第[一二三四]季|[上下]一[個週季]|三大法人|三角|兩[方者邊岸]|"
-                    r"零售|零組件|陸[股資續]|大陸|參[考與數加]|百貨|什麼")
+                    r"零售|零組件|陸[股資續]|大陸|參[考與數加]|百貨|什麼|半導體|[上下]半[年場週月]|多半|大半")
 
 
 def no_figures(line: str) -> bool:
@@ -102,7 +102,7 @@ def no_figures(line: str) -> bool:
     if any(unicodedata.category(ch) == "Sc" or ch in "%％‰" for ch in line):      # 有貨幣或百分比符號就是數字
         return False
     s = _WORDS.sub("", _PERIOD.sub("", line))
-    return not (any(unicodedata.numeric(ch, None) is not None or ch in "兩○" for ch in s) or re.search(r"百分|[翻加]倍|半[成倍折]|[數幾]成|腰斬|對半", s))
+    return not (any(unicodedata.numeric(ch, None) is not None or ch in "兩○" for ch in s) or re.search(r"百分|[翻加]倍|半|[數幾]成|腰斬|基點", s))
 
 
 # ── 呼叫 AI ───────────────────────────────────────────────────────────────────
@@ -285,10 +285,8 @@ def _roc(day: str, clock_: str) -> datetime | None:
         return None
 
 
-async def _announcements(c: httpx.AsyncClient, since: datetime) -> list[tuple[str, str]]:
-    """上市櫃公司重大訊息（開放資料，有全文），成交金額大的公司優先。"""
-    from .report_screener import _fetch_rt_cache
-    rows = []
+async def _announcements(c: httpx.AsyncClient, since: datetime, rows: list[tuple[str, str, str]]) -> None:
+    """上市櫃公司重大訊息（開放資料，有全文），讀到就放進 rows（代號, 標題, 全文）。"""
     for url, code, name in (("https://openapi.twse.com.tw/v1/opendata/t187ap04_L", "公司代號", "公司名稱"),
                             ("https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap04_O", "SecuritiesCompanyCode", "CompanyName")):
         try:
@@ -303,8 +301,13 @@ async def _announcements(c: httpx.AsyncClient, since: datetime) -> list[tuple[st
                         rows.append((str(x.get(code)), f"重大訊息 {x[code]} {x[name]}：{title[:80]}", text))
         except Exception as e:
             logger.warning(f"[council] announcements: {type(e).__name__}")
+
+
+async def _ranked(rows: list[tuple[str, str, str]]) -> list[tuple[str, str]]:
+    """太多則時，成交金額大的公司優先；股價只用來排先後，慢了就不等。"""
     prices = {}
-    if len(rows) > MAX_NEWS:      # 股價只用來排先後，慢了就不等
+    if len(rows) > MAX_NEWS:
+        from .report_screener import _fetch_rt_cache
         try:
             prices = (await asyncio.wait_for(_fetch_rt_cache(), 20)).get("prices", {})
         except Exception as e:
@@ -341,9 +344,10 @@ async def _news_rows() -> list[tuple[str, str]]:
     since = now - timedelta(hours=66 if now.weekday() == 0 else 18)
     async with httpx.AsyncClient(timeout=30, follow_redirects=False) as direct:      # 不跟轉址，內容只會來自上面寫死的官方網址
         press: list[tuple[str, str]] = []
-        _, notes = await asyncio.gather(asyncio.wait_for(_press(direct, since, press), FETCH_TIME),
-                                        asyncio.wait_for(_announcements(direct, since), FETCH_TIME), return_exceptions=True)
-    return press[:4] + (notes if isinstance(notes, list) else [])
+        notes: list[tuple[str, str, str]] = []
+        await asyncio.gather(asyncio.wait_for(_press(direct, since, press), FETCH_TIME),
+                             asyncio.wait_for(_announcements(direct, since, notes), FETCH_TIME), return_exceptions=True)
+    return press[:4] + await _ranked(notes)
 
 
 # ── 討論 ──────────────────────────────────────────────────────────────────────

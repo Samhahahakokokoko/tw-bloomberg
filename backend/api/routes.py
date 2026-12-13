@@ -8,6 +8,7 @@ from ..models.database import get_db, AsyncSessionLocal, settings
 from ..models.models import Alert, NewsArticle, Subscriber
 from ..services import twse_service, portfolio_service
 from ..utils.credit_guard import is_exhausted as _credit_exhausted, mark_exhausted as _mark_credit_exhausted
+from ..utils.source_policy import no_data
 from sqlalchemy import select
 from loguru import logger
 import asyncio
@@ -47,12 +48,12 @@ class AlertCreate(BaseModel):
 
 @router.get("/market/overview")
 async def market_overview():
-    return await twse_service.fetch_market_overview()
+    return await twse_service.fetch_market_overview() or no_data("加權指數")
 
 
 @router.get("/market/stocks")
 async def list_stocks():
-    return await twse_service.fetch_stock_list()
+    return await twse_service.fetch_stock_list() or no_data("股票清單")
 
 
 # ── Quote ──────────────────────────────────────────────────────────────────────
@@ -67,12 +68,12 @@ async def get_quote(stock_code: str):
 
 @router.get("/quote/{stock_code}/kline")
 async def get_kline(stock_code: str, date: str = Query(None)):
-    return await twse_service.fetch_kline(stock_code, date)
+    return await twse_service.fetch_kline(stock_code, date) or no_data(f"{stock_code} 歷史股價")
 
 
 @router.get("/quote/{stock_code}/institutional")
 async def get_institutional(stock_code: str):
-    return await twse_service.fetch_institutional(stock_code)
+    return await twse_service.fetch_institutional(stock_code) or no_data(f"{stock_code} 三大法人")
 
 
 # ── Portfolio ──────────────────────────────────────────────────────────────────
@@ -307,7 +308,7 @@ async def get_margin(stock_code: str):
 @router.get("/margin/{stock_code}/history")
 async def get_margin_history(stock_code: str, date: str = Query(None)):
     from ..services.margin_service import fetch_margin_history
-    return await fetch_margin_history(stock_code, date)
+    return await fetch_margin_history(stock_code, date) or no_data(f"{stock_code} 融資融券")
 
 
 # ── Subscriber ──────────────────────────────────────────────────────────────────

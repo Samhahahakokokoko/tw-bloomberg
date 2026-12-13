@@ -222,9 +222,9 @@ def test_impossible_timestamps_are_rejected():
 
 
 def test_conclusions_may_not_carry_figures():
-    for ok in ("萬一跌破就停手", "千萬不要追高", "大陸與零售數據一致轉弱，參考第四季財報", "三大法人若一起賣，先退一步", "先等指數站回 20 日線", "觀察 3 天", "外資態度一致"):
+    for ok in ("萬一跌破就停手", "千萬不要追高", "大陸與零售數據一致轉弱，參考第四季財報", "三大法人若一起賣，先退一步", "先等指數站回 20 日線", "觀察 3 天", "外資態度一致", "半導體先看下半年訂單"):
         assert ac.no_figures(ok), ok
-    for bad in ("外資賣超 80 億", "外資賣超八十億", "跌破 39,424", "跌五成", "上漲 3%", "看１２３", "預估上漲三個百分點", "300月營收", "上看壹萬點", "看三百", "翻倍", "上看萬八", "挑戰千二", "守住萬一", "目標十七", "看二零二五", "上看一一", "上看①", "目標Ⅷ", "十分之一機會", "看參萬", "萬一點", "目標 500日高", "萬一 點", "每股 30日圓", "每股 30 日 圓", "每股 30 日 圆", "每股 30 日 円", "目標價 30 日¥", "預估漲幅半成", "漲幾成", "股價腰斬"):
+    for bad in ("外資賣超 80 億", "外資賣超八十億", "跌破 39,424", "跌五成", "上漲 3%", "看１２３", "預估上漲三個百分點", "300月營收", "上看壹萬點", "看三百", "翻倍", "上看萬八", "挑戰千二", "守住萬一", "目標十七", "看二零二五", "上看一一", "上看①", "目標Ⅷ", "十分之一機會", "看參萬", "萬一點", "目標 500日高", "萬一 點", "每股 30日圓", "每股 30 日 圓", "每股 30 日 圆", "每股 30 日 円", "目標價 30 日¥", "預估漲幅半成", "漲幾成", "股價腰斬", "預估漲幅半個基點", "三個基點"):
         assert not ac.no_figures(bad), bad
 
 
@@ -1060,7 +1060,9 @@ def test_announcements_do_not_wait_for_prices(monkeypatch):
 
     async def run():
         async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=[row] if "_L" in str(r.url) else []))) as c:
-            return await ac._announcements(c, datetime(2026, 12, 13))
+            rows = []
+            await ac._announcements(c, datetime(2026, 12, 13), rows)
+            return await ac._ranked(rows)
     assert len(go(run())) == 1
 
 
@@ -1069,7 +1071,9 @@ def test_stalled_press_pages_keep_the_announcements(monkeypatch):
         out.append(("央行", "已讀到的"))
         await asyncio.sleep(30)
 
-    async def notes(c, since): return [("重大訊息", "全文")]
+    async def notes(c, since, rows):
+        rows.append(("2330", "重大訊息", "全文"))
+        await asyncio.sleep(30)
     for k, v in (("_press", press), ("_announcements", notes), ("FETCH_TIME", 0.05)):
         monkeypatch.setattr(ac, k, v)
     assert [t for t, _ in go(ac._news_rows())] == ["央行", "重大訊息"]
@@ -1105,3 +1109,29 @@ def test_performance_report_without_any_price_shows_no_zero():
     d = dict(holdings_count=1, missing=1, total_cost=None, total_mv=None, unrealized_pnl=None, unrealized_pct=None, realized_pnl=0, month_ret=None, quarter_ret=None, year_ret=None, benchmark_ret=None, best_trade=None, worst_trade=None, win_rate=None, total_trades=0)
     t = pp.format_performance_report(d)
     assert "沒有資料" in t and "現值" not in t
+
+
+def test_scan_of_one_market_says_so_and_is_not_pushed(monkeypatch):
+    from backend.services import line_push, market_scan_service as ms, twse_service as tw
+    roc = (lambda d: f"{d.year - 1911}{d:%m%d}")(dj.now_tpe())
+    box = [dict(SecuritiesCompanyCode="6488", CompanyName="乙", Close="50", Change="1", TradingShares="5000", Date="1151201")]
+
+    async def a(): return [dict(Code="2330", Name="甲", ClosingPrice="110", Change="1", TradeVolume="5000", Date=roc)]
+    async def b(): return box
+    for m, k, v in ((tw, "_raw_twse_daily_all", a), (tw, "_raw_tpex_daily_all", b), (ms, "_cache", None)):
+        monkeypatch.setattr(m, k, v)
+    d = go(ms.run_market_scan())
+    assert d["markets"] == "上市" and "收盤，上市）" in ms.format_scan_report(d)
+    box[0]["Date"] = roc
+    assert go(ms.run_market_scan())["markets"] == "上市＋上櫃"
+
+
+def test_data_endpoints_say_unavailable_instead_of_empty(monkeypatch):
+    from backend.api import routes
+
+    async def none(*a): return []
+    for n in ("fetch_kline", "fetch_market_overview", "fetch_stock_list", "fetch_institutional"):
+        monkeypatch.setattr(routes.twse_service, n, none)
+    for job in (routes.get_kline("2330", None), routes.market_overview(), routes.list_stocks(), routes.get_institutional("2330")):
+        with pytest.raises(sp.NoRealData):
+            go(job)
