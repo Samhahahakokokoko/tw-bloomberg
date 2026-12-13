@@ -6130,7 +6130,7 @@ async def _cmd_compare(code_a: str, code_b: str) -> list:
             "dividend_yield": 3.0, "pe_ratio": 15.0, "eps_stability": 0.75,
             "foreign_net": 0, "trust_net": 0, "dealer_net": 0,
             "chip_concentration": 60.0, "volatility": 0.015, "max_drawdown": 0.12,
-            "close": 100.0, "atr14": 2.0,
+            "close": 0.0, "atr14": 0.0,
         }
 
     async def _enrich_close(d: dict) -> dict:
@@ -6152,6 +6152,9 @@ async def _cmd_compare(code_a: str, code_b: str) -> list:
 
     da_raw = await _enrich_close(_neutral_data(code_a))
     db_raw = await _enrich_close(_neutral_data(code_b))
+    for d in (da_raw, db_raw):
+        if d["close"] <= 0:
+            return [_text(f"❌ 查不到 {d['stock_id']} 的真實收盤價，不做比較")]
     result = StrategyEngine().compare(da_raw, db_raw)
     cmp    = result["compare"]
     da     = result.get(code_a, {})
@@ -6195,7 +6198,7 @@ async def _cmd_strategy_analyze(code: str) -> list:
         "dividend_yield": 3.0, "pe_ratio": 15.0, "eps_stability": 0.75,
         "foreign_net": 0, "trust_net": 0, "dealer_net": 0,
         "chip_concentration": 60.0, "volatility": 0.015, "max_drawdown": 0.12,
-        "close": 100.0, "atr14": 2.0,
+        "close": 0.0, "atr14": 0.0,
     }
 
     # 用 TWSE 即時收盤覆蓋 close/atr14，確保目標/停損基於今日真實股價

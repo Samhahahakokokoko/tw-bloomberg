@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import time
 from loguru import logger
+
+from ..utils.source_policy import no_data
 import asyncio
 import re
 
@@ -40,7 +42,8 @@ async def _fetch_vix() -> dict:
     us_vix, tw_vix, history = await asyncio.gather(
         us_vix_task, tw_vix_task, history_task, return_exceptions=True
     )
-    us_vix  = us_vix  if isinstance(us_vix, dict)  else {"value": 0.0, "change": 0.0}
+    if not isinstance(us_vix, dict) or not us_vix.get("value"):
+        no_data("美國 VIX")
     tw_vix  = tw_vix  if isinstance(tw_vix, dict)   else {"value": 0.0, "change": 0.0}
     history = history if isinstance(history, list)  else []
 
@@ -87,26 +90,12 @@ async def _fetch_us_vix() -> dict:
         }
     except Exception as e:
         logger.debug(f"[vix] US fetch: {e}")
-        return {"value": 18.5, "change": 0.3, "pct": 1.6}  # fallback sample
+        no_data("美國 VIX")
 
 
 async def _fetch_tw_vix() -> dict:
     """台灣波動率指數 TVIX（用台指選擇權隱含波動率估算）"""
-    import httpx
-    try:
-        # TAIFEX 隱含波動率
-        url = "https://www.taifex.com.tw/cht/7/TW_VIX"
-        headers = {"User-Agent": "Mozilla/5.0", "Referer": "https://www.taifex.com.tw"}
-        async with httpx.AsyncClient(timeout=10, headers=headers) as client:
-            r = await client.get(url)
-        import re
-        m = re.search(r'(\d+\.\d+)', r.text)
-        val = float(m.group(1)) if m else 0.0
-        return {"value": round(val, 2), "change": 0.0, "pct": 0.0}
-    except Exception as e:
-        logger.debug(f"[vix] TW fetch: {e}")
-        # fallback: 用美 VIX * 1.05 估算
-        return {"value": 0.0, "change": 0.0, "pct": 0.0}
+    return {"value": 0.0, "change": 0.0, "pct": 0.0}          # 原本抓網頁上第一個小數，不是真的指數；0 = 不顯示
 
 
 async def _fetch_vix_history() -> list[dict]:

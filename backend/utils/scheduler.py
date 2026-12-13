@@ -2351,7 +2351,8 @@ async def _run_weekly_rating_update() -> None:
     """自選股週度評級更新 — 每週一 07:30"""
     try:
         from ..services.stock_rating_service import update_watchlist_ratings
-        from ..services.line_push import get_all_user_ids, push_to_user
+        from ..services.line_push import push_to_user
+        from ..services.stock_favorites import get_all_user_ids
         from ..services.stock_rating_service import format_rating_report
 
         # 取得所有活躍用戶

@@ -45,7 +45,7 @@ async def _fetch_pcr() -> dict:
     put_oi, call_oi, put_vol, call_vol = (rows[0][k] for k in ("put_oi", "call_oi", "put_vol", "call_vol"))
     pcr_oi, pcr_vol = round(put_oi / call_oi, 3), round(put_vol / call_vol, 3)
     pcr  = pcr_oi
-    hist = [round(x["put_oi"] / x["call_oi"], 3) for x in rows]
+    hist = [round(x["put_oi"] / x["call_oi"], 3) for x in reversed(rows)]      # 舊到新
 
     pct   = _calc_percentile(pcr, hist)
     level = _get_level(pcr)

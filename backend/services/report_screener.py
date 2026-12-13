@@ -573,6 +573,19 @@ _POOL_RAW: list[dict] = [
          model_score=72, confidence=74, momentum_score=55, value_score=75, chip_score_v=65, tech_score=62, fundamental_score=85),
 ]
 
+# 上表的籌碼是寫死的示範數字，一律歸零：沒有真實法人資料就顯示「--」
+for _d in _POOL_RAW:
+    _d.update(chip_5d=0, chip_20d=0, foreign_buy_days=0)
+
+
+def _iso_day(d) -> str:
+    """'1151211' 或 '20261211' → '2026-12-11'"""
+    d = str(d or "")
+    if len(d) == 7 and d.isdigit():
+        d = str(int(d[:3]) + 1911) + d[3:]
+    return f"{d[:4]}-{d[4:6]}-{d[6:]}" if len(d) == 8 and d.isdigit() else ""
+
+
 # pool 代碼集合（統一格式），用於快速查詢
 _POOL_IDS: set[str] = {unify_ticker_format(d["stock_id"]) for d in _POOL_RAW}
 
@@ -637,6 +650,7 @@ async def _fetch_rt_cache() -> dict:
                             "change_pct": pct,
                             "volume":     vol // 1000,   # 股 → 張（整數）
                             "name":       str(item.get("Name", "") or ""),
+                            "date":       _iso_day(item.get("Date")),
                         }
                         _valid_ticker_cache.add(code)
                     except Exception as e:
@@ -931,11 +945,8 @@ def all_screener(limit: int = 50) -> list[StockRow]:
                 "change_pct":  change_pct,
                 "volume":      volume,
                 "chip_5d":     float(chip_5d),
-                "chip_20d":    float(fundamental.get("chip_20d", chip_5d * 4)),
-                "foreign_buy_days": fundamental.get(
-                    "foreign_buy_days",
-                    1 if chip_5d > 0 else (-1 if chip_5d < 0 else 0)
-                ),
+                "chip_20d":    0.0,
+                "foreign_buy_days": 0,
                 "rev_yoy":         fundamental.get("rev_yoy",        0.0),
                 "rev_mom":         fundamental.get("rev_mom",         0.0),
                 "eps_growth":      fundamental.get("eps_growth",      0.0),
@@ -1355,11 +1366,8 @@ async def async_all_screener(limit: int = 300) -> list[StockRow]:
             "change_pct":  change_pct,
             "volume":      volume,
             "chip_5d":     float(chip_5d),
-            "chip_20d":    float(fundamental.get("chip_20d", chip_5d * 4)),
-            "foreign_buy_days": fundamental.get(
-                "foreign_buy_days",
-                1 if chip_5d > 0 else (-1 if chip_5d < 0 else 0)
-            ),
+            "chip_20d":    0.0,
+            "foreign_buy_days": 0,
             # 基本面：有 MASTER_POOL 資料就用，否則 50（中性）
             "rev_yoy":         fundamental.get("rev_yoy",        0.0),
             "rev_mom":         fundamental.get("rev_mom",         0.0),

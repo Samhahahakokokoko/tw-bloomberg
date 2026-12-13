@@ -106,12 +106,12 @@ async def _check_single(alert: Alert, quote: dict = None):
     if quote is None:
         quote = await fetch_trigger_quote(alert.stock_code)
     price  = quote.get("price", 0)
-    change = quote.get("change", 0)
+    change = quote.get("change")            # None = 不知道昨收，漲跌幅警報就先不判斷
     if not price:
         return
 
-    prev_close = price - change
-    change_pct = change / prev_close * 100 if prev_close else 0
+    prev_close = price - change if change is not None else 0
+    change_pct = change / prev_close * 100 if prev_close else None
 
     triggered    = False
     trigger_msg  = ""
@@ -122,10 +122,10 @@ async def _check_single(alert: Alert, quote: dict = None):
     elif alert.alert_type == "price_below" and price <= alert.threshold:
         triggered   = True
         trigger_msg = f"🔻 跌破 {alert.threshold} 元，現價 {price}"
-    elif alert.alert_type == "change_pct_above" and change_pct >= alert.threshold:
+    elif alert.alert_type == "change_pct_above" and change_pct is not None and change_pct >= alert.threshold:
         triggered   = True
         trigger_msg = f"📈 當日漲幅 {change_pct:+.2f}%，觸發 +{alert.threshold}% 警報"
-    elif alert.alert_type == "change_pct_below" and change_pct <= alert.threshold:
+    elif alert.alert_type == "change_pct_below" and change_pct is not None and change_pct <= alert.threshold:
         triggered   = True
         trigger_msg = f"📉 當日跌幅 {change_pct:+.2f}%，觸發 {alert.threshold}% 警報"
 

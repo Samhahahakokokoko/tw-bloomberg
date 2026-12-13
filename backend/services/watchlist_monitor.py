@@ -70,6 +70,7 @@ async def scan_user_watchlist(uid: str) -> list[dict]:
             "code":          code,
             "name":          name,
             "price":         price,
+            "as_of":         str(q.get("as_of") or "")[:10],
             "change_pct":    chg,
             "rsi":           rsi,
             "signal":        signal["label"],
@@ -86,9 +87,9 @@ def _evaluate_signal(price: float, chg: float, vol: float,
                      target: float | None, stop: float | None) -> dict:
     """根據技術指標判斷訊號"""
     if stop and price > 0 and price <= stop:
-        return {"label": "停損觸發", "icon": "🛑", "detail": f"跌破停損 {stop:.1f}"}
+        return {"label": "收盤低於停損", "icon": "🛑", "detail": f"收盤低於停損 {stop:.1f}"}
     if target and price > 0 and price >= target:
-        return {"label": "目標達成", "icon": "🎯", "detail": f"達到目標 {target:.1f}"}
+        return {"label": "收盤達到目標", "icon": "🎯", "detail": f"收盤達到目標 {target:.1f}"}
     if chg >= 3.0:
         return {"label": "強勢上攻", "icon": "🔥", "detail": f"漲幅 +{chg:.1f}%"}
     if chg <= -3.0:
@@ -134,11 +135,11 @@ def format_watchlist_report(uid: str, results: list[dict]) -> str:
         else:
             rsi_str = "  RSI:--"
 
-        status = ""
+        status = f"（{r['as_of'][5:].replace('-', '/')} 收盤）" if r.get("as_of") else "（收盤日期不明）"
         if r["sl_triggered"]:
-            status = "  🛑停損！"
+            status += "  🛑低於停損"
         elif r["tp_triggered"]:
-            status = "  🎯目標達！"
+            status += "  🎯達到目標"
 
         lines.append(f"{r['signal_icon']} {r['code']} {r['name']}  {price_str}{rsi_str}{status}")
         lines.append(f"   └ {r['detail']}")

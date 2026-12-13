@@ -132,6 +132,18 @@ async def push_line_messages(
     )
 
 
+async def push_to_user(user_id: str, text: str) -> None:
+    """LINE 沒收下就丟例外，呼叫端才不會記成已通知。"""
+    if not await push_line_messages(user_id, [{"type": "text", "text": text[:5000]}], context="push_to_user"):
+        raise RuntimeError("LINE did not accept the message")
+
+
+async def push_to_admin(text: str) -> None:
+    from ..models.database import settings
+    if settings.admin_line_uid:
+        await push_to_user(settings.admin_line_uid, text)
+
+
 async def multicast_line_messages(
     user_ids: Sequence[str],
     messages: Sequence[dict[str, Any]],

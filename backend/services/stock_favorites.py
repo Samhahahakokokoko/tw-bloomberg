@@ -69,6 +69,23 @@ def get_favorites(uid: str) -> list[dict]:
     return _load(uid)["stocks"]
 
 
+async def get_all_user_favorites() -> dict[str, list[str]]:
+    """{uid: [代號]}：收藏檔加上自選股資料表"""
+    from sqlalchemy import select
+    from backend.models.database import AsyncSessionLocal
+    from backend.models.models import Watchlist
+    out = {p.stem: get_favorite_ids(p.stem) for p in FAV_DIR.glob("*.json")}
+    async with AsyncSessionLocal() as db:
+        for uid, code in (await db.execute(select(Watchlist.user_id, Watchlist.stock_code))).all():
+            if uid and code not in out.setdefault(uid, []):
+                out[uid].append(code)
+    return {u: c for u, c in out.items() if c}
+
+
+async def get_all_user_ids() -> list[str]:
+    return sorted(await get_all_user_favorites())
+
+
 def get_favorite_ids(uid: str) -> list[str]:
     return [s["stock_id"] for s in get_favorites(uid)]
 

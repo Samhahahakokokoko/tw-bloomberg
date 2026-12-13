@@ -607,7 +607,7 @@ async def new_videos(c) -> tuple[list[dict], int, int]:
 
 
 async def analysts_text(c) -> str:
-    from .ai_council import note
+    from .ai_council import load
     vids, ok, total = await new_videos(c)
     if not total:
         return ""
@@ -616,9 +616,10 @@ async def analysts_text(c) -> str:
     part = "" if ok == total else f"（{total} 個頻道讀到 {ok} 個）"
     if not vids:
         return "🎥 分析師：沒有新影片" + part
-    out = []
+    out, notes = [], (await asyncio.to_thread(load))["videos"]
     for v in vids[:5]:
-        n = note(v["id"])
+        n = notes.get(v["id"])
+        n = n if n and n.get("ok") else None
         out.append((f"・{v['name']}（{n['view']}{'，有招攬會員' if n['promotes'] else ''}）：{n['summary'] or v['title'][:42]}" if n
                     else f"・{v['name']}（沒讀內容，只有標題）：{v['title'][:42]}") + f"\n　youtu.be/{v['id']}")
     return "🎥 分析師新影片（準確度未驗證）" + part + "\n" + "\n".join(out)
@@ -668,7 +669,7 @@ def fit(parts: list[str], foot: str, limit: int = 4900) -> str:
 
 async def talk_text() -> str:
     from .ai_council import council_text
-    return council_text()
+    return await asyncio.to_thread(council_text)
 
 
 async def build_message(uid: str, notice: str = "") -> str:

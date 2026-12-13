@@ -29,7 +29,10 @@ async def get_portfolio(db: AsyncSession, user_id: str = "") -> list[dict]:
     for h, quote in zip(holdings, quotes):
         if isinstance(quote, Exception) or not quote:
             quote = {}
-        current_price = float(quote.get("price") or quote.get("close") or h.cost_price or 0)
+        current_price = float(quote.get("price") or quote.get("close") or 0)
+        missing = current_price <= 0
+        if missing:
+            current_price = float(h.cost_price or 0)
         market_value  = current_price * h.shares
         cost          = h.cost_price * h.shares
         pnl           = market_value - cost
@@ -51,7 +54,8 @@ async def get_portfolio(db: AsyncSession, user_id: str = "") -> list[dict]:
             "id":               h.id,
             "user_id":          h.user_id,
             "stock_code":       h.stock_code,
-            "stock_name":       h.stock_name or quote.get("name", ""),
+            "stock_name":       (h.stock_name or quote.get("name", "")) + ("（查無現價，暫以成本計）" if missing else ""),
+            "price_missing":    missing,
             "shares":           h.shares,
             "cost_price":       h.cost_price,
             "current_price":    current_price,

@@ -108,7 +108,7 @@ async def get_pnl(uid: str) -> dict:
     async def _safe_price(c):
         try:
             q = await fetch_realtime_quote(c)
-            return c, float(q.get("price", 0) or 0) if q else (c, 0.0)
+            return c, float((q or {}).get("price") or 0)
         except Exception as e:
             return c, 0.0
 
@@ -127,9 +127,9 @@ async def get_pnl(uid: str) -> dict:
         avg_cost = pos["cost"] / pos["shares"] / 1000 if pos["shares"] > 0 else 0
         unreal = (current - avg_cost) * pos["shares"] * 1000 if current > 0 else 0
         unrealized_pnl += unreal
-        pct = (current - avg_cost) / avg_cost * 100 if avg_cost > 0 else 0
+        pct = (current - avg_cost) / avg_cost * 100 if avg_cost > 0 and current > 0 else 0
         pos_list.append({
-            "code": code, "name": pos["name"], "shares": pos["shares"],
+            "code": code, "name": pos["name"] + ("" if current > 0 else "（查無現價）"), "shares": pos["shares"],
             "avg_cost": round(avg_cost, 1), "current": round(current, 1),
             "pnl": round(unreal, 0), "pnl_pct": round(pct, 2),
         })

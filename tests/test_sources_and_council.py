@@ -152,6 +152,8 @@ def test_video_counts_only_when_every_second_was_processed():
         go(a(300))
     with pytest.raises(ac.CouncilError, match="before the end"):
         go(a(1000, "05:00"))
+    with pytest.raises(ac.CouncilError, match="before the end"):
+        go(a(1000, "看完了"))
 
 
 def test_cut_off_answer_is_a_failure(store):
@@ -183,12 +185,12 @@ def test_news_counts_only_pages_that_were_opened(store):
 def test_conclusions_may_not_carry_figures():
     for ok in ("先等指數站回 20 日線", "觀察 3 天", "外資態度一致"):
         assert ac.no_figures(ok), ok
-    for bad in ("外資賣超 80 億", "外資賣超八十億", "跌破 39,424", "跌五成", "上漲 3%", "看１２３"):
+    for bad in ("外資賣超 80 億", "外資賣超八十億", "跌破 39,424", "跌五成", "上漲 3%", "看１２３", "預估上漲三個百分點", "300月營收"):
         assert not ac.no_figures(bad), bad
 
 
 def test_gemini_is_never_asked_to_open_a_blocked_site():
-    for bad in ("https://mops.twse.com.tw/x", "https://www.twse.com.tw/", "http://TWSE.com.tw./", "ftp://a.b/c", "", None, "https://[bad"):
+    for bad in ("https://mops.twse.com.tw/x", "https://www.twse.com.tw/", "http://TWSE.com.tw./", "ftp://a.b/c", "", None, "https://[bad", "https://a.b/1\nhttps://www.twse.com.tw/x", "https://a.b/1 x", "https://u:p@a.b/", "https://a.b/?token=abc", "https://a.b/?u=https://www.twse.com.tw/"):
         assert not ac.may_read(bad), bad
     assert ac.may_read("https://news.example.com/1")
 
@@ -313,8 +315,8 @@ def test_council_failure_is_contained_in_its_own_section(monkeypatch):
 
 # ── 報價與警報 ────────────────────────────────────────────────────────────────
 
-def yahoo(price, at):
-    return httpx.Response(200, json={"chart": {"result": [{"meta": {"regularMarketPrice": price, "regularMarketTime": int(at), "chartPreviousClose": 100}}]}})
+def yahoo(price, at, vol=5000, prev=100):
+    return httpx.Response(200, json={"chart": {"result": [{"meta": {"regularMarketPrice": price, "regularMarketTime": int(at), "regularMarketVolume": vol, "chartPreviousClose": prev}}]}})
 
 
 def test_alerts_only_use_a_price_from_today(monkeypatch):
@@ -366,3 +368,83 @@ def test_weekly_plan_without_a_score_gives_no_position_advice():
     plan = wk._build_plan({}, {}, {}, [])
     t = wk.format_weekplan_report({"plan": plan, "updated_at": "x"})
     assert "沒有真實資料" in t and "+0.0" not in t and "成倉" not in t
+
+
+def test_unknown_previous_close_gives_no_change_and_no_volume_gives_no_quote(monkeypatch):
+    import time
+    from backend.services import twse_service as tw
+    real = httpx.AsyncClient
+    for kw, want in ((dict(prev=None), (95.0, None)), (dict(vol=0), (None, None))):
+        monkeypatch.setattr(tw.httpx, "AsyncClient", lambda **k: real(transport=httpx.MockTransport(lambda r: yahoo(95, time.time(), **kw))))
+        q = go(tw.fetch_trigger_quote("2330"))
+        assert (q.get("price"), q.get("change_pct")) == want
+
+
+def test_percentage_alert_waits_when_the_change_is_unknown(monkeypatch):
+    from types import SimpleNamespace
+    from backend.utils import alert_checker as al
+    hit = []
+
+    async def buf(*a):
+        hit.append(a)
+    monkeypatch.setattr(al, "_buffer_alert", buf)
+    go(al._check_single(SimpleNamespace(stock_code="1", alert_type="change_pct_below", threshold=1, id=1), {"price": 95, "change": None}))
+    assert hit == []
+
+
+def test_every_imported_push_helper_exists():
+    from backend.services import line_push, stock_favorites
+    for p in [*ROOT.glob("backend/**/*.py"), *ROOT.glob("line_webhook/*.py")]:
+        s = p.read_text(encoding="utf-8")
+        for mod, m in ((line_push, "line_push"), (stock_favorites, "stock_favorites")):
+            for names in re.findall(rf"from [\w.]*\b{m} import ([\w, ]+)", s):
+                for n in names.split(","):
+                    assert hasattr(mod, n.split(" as ")[0].strip()), (p.name, n)
+
+
+def test_vix_failure_is_not_replaced_by_a_sample(monkeypatch):
+    from backend.services import vix_service as vx
+    real = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(lambda r: httpx.Response(500))))
+    with pytest.raises(sp.NoRealData):
+        go(vx._fetch_vix())
+
+
+def test_strategy_command_refuses_without_a_real_close(monkeypatch):
+    from backend.services import report_screener as rs
+    from line_webhook import handler as h
+    monkeypatch.setattr(rs, "_rt_cache", {"prices": {"2330": {"close": 10.0}}})
+    assert "無法取得" in str(go(h._cmd_strategy_analyze("9999")))
+    assert "不做比較" in str(go(h._cmd_compare("2330", "9999")))
+
+
+def test_screener_never_shows_demo_or_extrapolated_flows():
+    from backend.services import report_screener as rs
+    assert all(d["chip_5d"] == d["chip_20d"] == d["foreign_buy_days"] == 0 for d in rs._POOL_RAW)
+    assert "chip_5d * 4" not in (ROOT / "backend/services/report_screener.py").read_text(encoding="utf-8")
+    assert rs._iso_day("1151211") == rs._iso_day("20261211") == "2026-12-11" and rs._iso_day("x") == ""
+
+
+def test_all_user_favorites_joins_files_and_watchlist(monkeypatch, tmp_path):
+    from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+    from sqlalchemy.orm import sessionmaker
+    from backend.models import database
+    from backend.models.models import Base, Watchlist
+    from backend.services import stock_favorites as sf
+    monkeypatch.setattr(sf, "FAV_DIR", tmp_path)
+    sf.save_favorite("U1", "2330")
+    sf.clear_favorites("U3")
+
+    async def run():
+        eng = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/w.db")
+        async with eng.begin() as c:
+            await c.run_sync(Base.metadata.create_all)
+        make = sessionmaker(eng, class_=AsyncSession, expire_on_commit=False)
+        monkeypatch.setattr(database, "AsyncSessionLocal", make)
+        async with make() as db:
+            db.add_all([Watchlist(user_id="U1", stock_code="2330"), Watchlist(user_id="U2", stock_code="2317")])
+            await db.commit()
+        out = await sf.get_all_user_favorites(), await sf.get_all_user_ids()
+        await eng.dispose()
+        return out
+    assert go(run()) == ({"U1": ["2330"], "U2": ["2317"]}, ["U1", "U2"])

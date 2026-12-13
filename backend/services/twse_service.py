@@ -127,7 +127,8 @@ async def _fetch_twse_daily_quote(stock_code: str) -> dict:
                 "change": p.get("change", 0), "change_pct": p.get("change_pct", 0),
                 "volume": p.get("volume", 0),
                 "source": "rt_cache_daily", "source_label": "TWSE 收盤",
-                "is_realtime": False, "is_stale": False,
+                "is_realtime": False, "as_of": p.get("date", ""),
+                "is_stale": p.get("date", "") != datetime.now().strftime("%Y-%m-%d"),
             }
     except Exception as e:
         pass
@@ -151,13 +152,14 @@ async def fetch_trigger_quote(stock_code: str) -> dict:
                 m = r.json()["chart"]["result"][0]["meta"]
                 price, prev = float(m["regularMarketPrice"]), float(m.get("chartPreviousClose") or 0)
                 at = datetime.fromtimestamp(int(m["regularMarketTime"]), tpe)
+                volume = int(m.get("regularMarketVolume") or 0)
             except Exception as e:
                 logger.debug(f"[trigger] {stock_code}.{suffix}: {type(e).__name__}")
                 continue
-            if price <= 0 or at.date() != datetime.now(tpe).date():
+            if price <= 0 or volume <= 0 or at.date() != datetime.now(tpe).date():
                 return {}
-            return {"code": stock_code, "price": price, "close": price, "change": round(price - prev, 2) if prev else 0,
-                    "change_pct": round((price / prev - 1) * 100, 2) if prev else 0, "volume": int(m.get("regularMarketVolume") or 0) // 1000,
+            return {"code": stock_code, "price": price, "close": price, "change": round(price - prev, 2) if prev else None,      # 不知道昨收就不給漲跌
+                    "change_pct": round((price / prev - 1) * 100, 2) if prev else None, "volume": volume // 1000,
                     "source": "yahoo_delayed", "source_label": f"延遲報價 {at:%H:%M}", "is_realtime": False, "is_stale": False, "as_of": at.isoformat()}
     return {}
 

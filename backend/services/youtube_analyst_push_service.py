@@ -138,7 +138,7 @@ async def _get_channel_id(analyst_id: str) -> str:
 async def _push_notifications(new_videos: list) -> int:
     """推播新影片通知給所有用戶"""
     try:
-        from .line_push import push_to_admin, push_to_all_users
+        from .line_push import push_to_admin, push_to_user
         from .stock_favorites import get_all_user_ids
     except Exception as e:
         logger.warning(f"[yt_push] import push services: {e}")
@@ -158,7 +158,7 @@ async def _push_notifications(new_videos: list) -> int:
         uids = await get_all_user_ids()
         for uid in uids[:50]:
             try:
-                await push_to_all_users(uid, f"📺 分析師早報\n\n{combined[:2000]}")
+                await push_to_user(uid, f"📺 分析師早報\n\n{combined[:2000]}")
                 pushed += 1
             except Exception as e:
                 pass

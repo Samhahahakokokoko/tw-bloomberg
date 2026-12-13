@@ -68,8 +68,8 @@ def clean(s, limit: int = 90) -> str:
     return "" if _PROMO.search(s) else s if len(s) <= limit else s[:limit - 1] + "…"
 
 
-_PERIOD = re.compile(r"\d{1,3}\s*(日線|日均線|日高|日低|日|天|週|周|個月|月|分鐘)")
-_FIGURE = re.compile(r"[\d０-９]|[一二兩三四五六七八九十百千半]+\s*(萬|億|兆|點|元|塊|成|倍|張|%|％|趴|個百分點)")
+_PERIOD = re.compile(r"(?<!\d)(\d{1,3}\s*(日線|日均線|日高|日低)|\d{1,2}\s*(日|天|週|周|個月|分鐘)|(1[0-2]|[1-9])\s*月)")
+_FIGURE = re.compile(r"[\d０-９]|[一二兩三四五六七八九十百千半]+\s*個?\s*(萬|億|兆|點|元|塊|成|倍|張|%|％|趴|百分點)")
 
 
 def no_figures(line: str) -> bool:
@@ -197,7 +197,7 @@ async def read_video(c: httpx.AsyncClient, budget: Budget, vid: str, length: int
         if not covered(usage, b - a):
             raise CouncilError("video not fully processed")
         n = json.loads(text_of(cand))
-        if clock(n["last_at"]) < b - TAIL:
+        if clock(n["last_at"]) < max(b - min(TAIL, (b - a) // 10), 1):
             raise CouncilError("model stopped before the end")
         out["views"].append(n["view"])
         out["summaries"].append(clean(n["summary"], 60))
@@ -237,12 +237,19 @@ async def read_news(c: httpx.AsyncClient, budget: Budget, rows: list[tuple[str, 
     return "\n".join(x for x in (clean(s.lstrip("-*•0123456789. "), 110) for s in text_of(cand).splitlines()) if x), n
 
 
+_SECRET = re.compile(r"key|token|secret|sig|auth|pass|pwd|session|sid|user|mail|code", re.I)
+
+
 def may_read(url: str) -> bool:
     """請 Gemini 開網頁也算自動抓取：證交所與公開資訊觀測站的網址一律不送。"""
-    from urllib.parse import urlsplit
+    from urllib.parse import parse_qsl, urlsplit
+    if not re.fullmatch(r"https?://[!-~]+", url or "") or re.search(r"[<>\"'\\`{}|^]", url):      # 一行、純 ASCII，不能夾帶第二個網址
+        return False
     try:
-        p = urlsplit(url or "")
+        p = urlsplit(url)
         host = (p.hostname or "").rstrip(".")
+        if p.username or "://" in url[8:] or any(_SECRET.search(k) or len(v) > 24 for k, v in parse_qsl(p.query, keep_blank_values=True)):
+            return False
     except ValueError:
         return False
     return p.scheme in ("http", "https") and "." in host and not (host == "twse.com.tw" or host.endswith(".twse.com.tw"))
@@ -383,8 +390,11 @@ async def _run(dj, day: str, stop_reading: datetime) -> None:
             d["videos"][v["id"]] = rec
             _save(d, day)
         news, n_news = "", 0
+
+        async def get_news():
+            return await read_news(c, budget, await _news_rows())
         try:
-            news, n_news = await asyncio.wait_for(read_news(c, budget, await _news_rows()), NEWS_TIME)
+            news, n_news = await asyncio.wait_for(get_news(), NEWS_TIME)
         except Exception as e:
             logger.warning(f"[council] news: {type(e).__name__}")
         read = [d["videos"][v["id"]] for v in vids if d["videos"].get(v["id"], {}).get("ok")]

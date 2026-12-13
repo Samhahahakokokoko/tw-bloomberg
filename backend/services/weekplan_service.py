@@ -179,7 +179,7 @@ def format_weekplan_report(data: dict) -> str:
 async def push_weekplan_to_all() -> None:
     """Called by scheduler every Sunday 20:00."""
     try:
-        from .line_push import push_to_all_users
+        from .line_push import push_to_user
         from .stock_favorites import get_all_user_ids
         uids = await get_all_user_ids()
         if not uids:
@@ -190,7 +190,7 @@ async def push_weekplan_to_all() -> None:
         msg    = f"📋 下週策略報告自動推播\n\n{report[:4500]}\n\n輸入 /weekplan 隨時查詢"
         for uid in uids[:50]:
             try:
-                await push_to_all_users(uid, msg)
+                await push_to_user(uid, msg)
             except Exception as e:
                 logger.debug(f"[weekplan] push {uid}: {e}")
     except Exception as e:
