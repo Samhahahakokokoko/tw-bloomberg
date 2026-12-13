@@ -35,8 +35,10 @@ export default function Dashboard() {
     return () => { clearInterval(tick); clearInterval(refresh); };
   }, []);
 
-  const totalMV = portfolio.reduce((s, h) => s + h.market_value, 0);
-  const totalPnL = portfolio.reduce((s, h) => s + h.pnl, 0);
+  const priced = portfolio.filter((h) => h.market_value != null);      // 查無現價的不計入
+  const missing = portfolio.length - priced.length;
+  const totalMV = priced.reduce((s, h) => s + h.market_value, 0);
+  const totalPnL = priced.reduce((s, h) => s + h.pnl, 0);
 
   return (
     <div className="p-4 space-y-4">
@@ -96,6 +98,7 @@ export default function Dashboard() {
             {totalMV ? `$${(totalMV / 10000).toFixed(1)}萬` : "—"}
           </div>
           {totalPnL !== 0 && <PriceTag value={totalPnL} />}
+          {missing > 0 && <div className="text-terminal-muted text-xs">{missing} 檔查無現價，未計入</div>}
         </Card>
 
         <Card title="持股數量">
@@ -124,10 +127,10 @@ export default function Dashboard() {
                 <tr key={h.id} className="border-b border-terminal-border/30 hover:bg-terminal-border/20">
                   <td className="py-1.5 text-terminal-accent">{h.stock_code}</td>
                   <td className="py-1.5">{h.stock_name}</td>
-                  <td className="py-1.5 text-right">{h.current_price}</td>
-                  <td className="py-1.5 text-right">{h.market_value.toLocaleString()}</td>
+                  <td className="py-1.5 text-right">{h.current_price ?? "--"}</td>
+                  <td className="py-1.5 text-right">{h.market_value?.toLocaleString() ?? "--"}</td>
                   <td className="py-1.5 text-right">
-                    <PriceTag value={h.pnl} pct={h.pnl_pct} />
+                    {h.pnl == null ? "--" : <PriceTag value={h.pnl} pct={h.pnl_pct} />}
                   </td>
                 </tr>
               ))}

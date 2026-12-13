@@ -68,9 +68,12 @@ export default function Portfolio() {
     }
   };
 
-  const totalMV = holdings.reduce((s, h) => s + h.market_value, 0);
-  const totalPnL = holdings.reduce((s, h) => s + h.pnl, 0);
-  const pieData = holdings.map((h) => ({ name: h.stock_code, value: h.market_value }));
+  // 查無現價的持股是 null，不計入合計
+  const priced = holdings.filter((h) => h.market_value != null);
+  const missing = holdings.length - priced.length;
+  const totalMV = priced.reduce((s, h) => s + h.market_value, 0);
+  const totalPnL = priced.reduce((s, h) => s + h.pnl, 0);
+  const pieData = priced.map((h) => ({ name: h.stock_code, value: h.market_value }));
 
   return (
     <div className="p-4 space-y-4">
@@ -78,8 +81,9 @@ export default function Portfolio() {
         <h1 className="text-terminal-accent text-lg font-bold tracking-widest">◈ PORTFOLIO</h1>
         <div className="text-right text-sm">
           <div className="text-terminal-muted text-xs">總市值</div>
-          <div className="text-terminal-text font-bold">{totalMV.toLocaleString()}</div>
-          <PriceTag value={totalPnL} />
+          <div className="text-terminal-text font-bold">{priced.length || !holdings.length ? totalMV.toLocaleString() : "查不到現價"}</div>
+          {priced.length > 0 && <PriceTag value={totalPnL} />}
+          {missing > 0 && <div className="text-terminal-muted text-xs">{missing} 檔查無現價，未計入</div>}
         </div>
       </div>
 
@@ -135,10 +139,10 @@ export default function Portfolio() {
                     <td className="py-1.5 pr-2">{h.stock_name}</td>
                     <td className="py-1.5 pr-2">{h.shares.toLocaleString()}</td>
                     <td className="py-1.5 pr-2">{h.cost_price}</td>
-                    <td className="py-1.5 pr-2">{h.current_price}</td>
-                    <td className="py-1.5 pr-2">{h.market_value.toLocaleString()}</td>
+                    <td className="py-1.5 pr-2">{h.current_price ?? "--"}</td>
+                    <td className="py-1.5 pr-2">{h.market_value?.toLocaleString() ?? "--"}</td>
                     <td className="py-1.5 pr-2">
-                      <PriceTag value={h.pnl} pct={h.pnl_pct} />
+                      {h.pnl == null ? "--" : <PriceTag value={h.pnl} pct={h.pnl_pct} />}
                     </td>
                     <td className="py-1.5">
                       <button

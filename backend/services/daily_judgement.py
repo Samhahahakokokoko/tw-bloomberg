@@ -607,8 +607,14 @@ async def new_videos(c) -> tuple[list[dict], int, int]:
 
 
 async def analysts_text(c) -> str:
-    from .ai_council import load
-    vids, ok, total = await new_videos(c)
+    async def read_notes() -> dict:
+        from .ai_council import load
+        try:
+            return (await asyncio.wait_for(asyncio.to_thread(load), 3))["videos"]
+        except Exception as e:
+            logger.warning(f"[judgement] video notes: {type(e).__name__}")
+            return {}
+    (vids, ok, total), notes = await asyncio.gather(new_videos(c), read_notes())      # 同時進行，不多等
     if not total:
         return ""
     if not ok:
@@ -616,15 +622,11 @@ async def analysts_text(c) -> str:
     part = "" if ok == total else f"（{total} 個頻道讀到 {ok} 個）"
     if not vids:
         return "🎥 分析師：沒有新影片" + part
+    from .ai_council import _read
     out = []
-    try:
-        notes = (await asyncio.wait_for(asyncio.to_thread(load), 5))["videos"]
-    except Exception as e:
-        logger.warning(f"[judgement] video notes: {type(e).__name__}")
-        notes = {}
     for v in vids[:5]:
         n = notes.get(v["id"])
-        n = n if n and n.get("ok") else None
+        n = n if _read(n) else None
         out.append((f"・{v['name']}（{n['view']}{'，有招攬會員' if n['promotes'] else ''}）：{n['summary'] or v['title'][:42]}" if n
                     else f"・{v['name']}（沒讀內容，只有標題）：{v['title'][:42]}") + f"\n　youtu.be/{v['id']}")
     return "🎥 分析師新影片（準確度未驗證）" + part + "\n" + "\n".join(out)
@@ -674,7 +676,7 @@ def fit(parts: list[str], foot: str, limit: int = 4900) -> str:
 
 async def talk_text() -> str:
     from .ai_council import council_text
-    return await asyncio.wait_for(asyncio.to_thread(council_text), 5)
+    return await asyncio.wait_for(asyncio.to_thread(council_text), 3)
 
 
 async def build_message(uid: str, notice: str = "") -> str:

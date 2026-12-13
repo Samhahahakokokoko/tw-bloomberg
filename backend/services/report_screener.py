@@ -495,6 +495,7 @@ async def _fetch_rt_cache() -> dict:
                         # 台股成交量單位為「股」，轉換為「張（1000股）」
                         prices[code] = {
                             "close":      close,
+                            "change":     change,
                             "change_pct": pct,
                             "volume":     vol // 1000,   # 股 → 張（整數）
                             "name":       str(item.get("Name", "") or ""),
@@ -602,6 +603,8 @@ async def _fetch_rt_cache() -> dict:
                             "change_pct": pct,
                             "volume":     vol // 1000,   # 股 → 張
                             "name":       str(item.get("CompanyName", "") or ""),
+                            "change":     change,
+                            "date":       _iso_day(item.get("Date")),
                         }
                         prices[code] = entry
                         tpex_fresh[code] = entry

@@ -64,21 +64,23 @@ async def scan_user_watchlist(uid: str) -> list[dict]:
         if isinstance(rsi, Exception):
             rsi = None
 
-        signal = _evaluate_signal(price, chg, vol, item.target_price, item.stop_loss)
+        today = str(q.get("as_of") or "")[:10] == (datetime.utcnow() + timedelta(hours=8)).strftime("%Y-%m-%d")
+        target, stop = (item.target_price, item.stop_loss) if today else (None, None)      # 停損停利只看今天的價格
+        signal = _evaluate_signal(price, chg, vol, target, stop)
 
         results.append({
             "code":          code,
             "name":          name,
             "price":         price,
             "as_of":         str(q.get("as_of") or "")[:10],
-            "is_today":      str(q.get("as_of") or "")[:10] == (datetime.utcnow() + timedelta(hours=8)).strftime("%Y-%m-%d"),
+            "is_today":      today,
             "change_pct":    chg,
             "rsi":           rsi,
             "signal":        signal["label"],
             "signal_icon":   signal["icon"],
             "detail":        signal["detail"],
-            "sl_triggered":  bool(item.stop_loss and price > 0 and price <= item.stop_loss),
-            "tp_triggered":  bool(item.target_price and price > 0 and price >= item.target_price),
+            "sl_triggered":  bool(stop and price > 0 and price <= stop),
+            "tp_triggered":  bool(target and price > 0 and price >= target),
         })
 
     return results

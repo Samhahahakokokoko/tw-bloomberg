@@ -124,7 +124,7 @@ async def _fetch_twse_daily_quote(stock_code: str) -> dict:
             return {
                 "code": stock_code, "name": p.get("name", stock_code),
                 "price": p["close"], "close": p["close"],
-                "change": p.get("change", 0), "change_pct": p.get("change_pct", 0),
+                "change": p.get("change"), "change_pct": p.get("change_pct", 0),
                 "volume": p.get("volume", 0),
                 "source": "rt_cache_daily", "source_label": "TWSE 收盤",
                 "is_realtime": False, "as_of": p.get("date", ""),

@@ -22,12 +22,7 @@ import Screener                 from "./pages/Screener";
 import Financials               from "./pages/Financials";
 import RecommendationPerformance from "./pages/RecommendationPerformance";
 import PortfolioOptimizer       from "./pages/PortfolioOptimizer";
-import DashboardPro             from "./pages/DashboardPro";
-import AlphaMonitor             from "./pages/AlphaMonitor";
-import LiveDashboard            from "./pages/LiveDashboard";
 import AnalystDashboard         from "./pages/AnalystDashboard";
-import StrategyPerformance      from "./pages/StrategyPerformance";
-import SystemMonitor            from "./pages/SystemMonitor";
 import SystemStatus             from "./pages/SystemStatus";
 
 const NAV = [
@@ -48,12 +43,7 @@ const NAV = [
   { to: "/optimizer",  label: "投組最佳化",   icon: Layers },
   { to: "/copytrade",  label: "跟單",        icon: Users },
   { to: "/backtest",   label: "BACKTEST",   icon: BookOpen },
-  { to: "/pro",        label: "PRO",        icon: Activity },
-  { to: "/alpha",      label: "ALPHA",      icon: Layers },
-  { to: "/live",       label: "LIVE",       icon: Activity },
   { to: "/analysts",   label: "分析師",     icon: Users },
-  { to: "/strat-perf", label: "績效分析",   icon: TrendingUp },
-  { to: "/system",     label: "系統監控",   icon: BarChart2 },
   { to: "/status",     label: "系統狀態",   icon: Wifi },
 ];
 
@@ -114,13 +104,9 @@ export default function App() {
           <Route path="/financials"  element={<Financials />} />
           <Route path="/earnings"    element={<EarningsReminder />} />
           <Route path="/backtest"    element={<Backtest />} />
-          <Route path="/pro"         element={<DashboardPro />} />
-          <Route path="/alpha"       element={<AlphaMonitor />} />
-          <Route path="/live"        element={<LiveDashboard />} />
           <Route path="/analysts"    element={<AnalystDashboard />} />
-          <Route path="/strat-perf"  element={<StrategyPerformance />} />
-          <Route path="/system"      element={<SystemMonitor />} />
           <Route path="/status"      element={<SystemStatus />} />
+          <Route path="*"            element={<Dashboard />} />
         </Routes>
       </main>
     </div>

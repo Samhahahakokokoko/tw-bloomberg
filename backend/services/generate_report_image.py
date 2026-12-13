@@ -296,7 +296,7 @@ def generate_report_image(
                     (cx + 0.05, ry - row_h + 0.06), cw - 0.10, row_h - 0.12,
                     boxstyle="round,pad=0.02", lw=0, facecolor=cell_bg))
                 ax.text(cx + cw / 2, cy,
-                        _fmt_pct(row.change_pct),
+                        _fmt_pct(row.change_pct) if row.close else "--",
                         ha="center", va="center", fontsize=9.5, fontweight="bold",
                         color=_pct_clr(row.change_pct))
 
@@ -335,7 +335,7 @@ def generate_report_image(
 
             # ── AI綜合評分（分數 + 進度條）────────────────────────────
             elif key == "confidence":
-                conf    = max(0, min(100, row.model_score))
+                conf    = max(0, min(100, row.model_score)) if row.close else 0
                 bar_clr = (CLR_UP if conf >= 75 else
                            "#FFAA00" if conf >= 55 else TXT_MUTED)
                 bx  = cx + 0.10
@@ -349,7 +349,7 @@ def generate_report_image(
                     boxstyle="round,pad=0.01", lw=0, facecolor=bar_clr))
                 # 評分數字（上方）
                 ax.text(cx + cw / 2, cy + 0.17,
-                        f"{conf:.0f}分",
+                        f"{conf:.0f}分" if row.close else "--",
                         ha="center", va="center", fontsize=8.5,
                         color=bar_clr, fontweight="bold")
 
@@ -420,9 +420,8 @@ def generate_comparison_image(
     stocks = stocks[:3]
     n = len(stocks)
 
-    fig = plt.figure(figsize=(15, 7.5))
-    ax_t = fig.add_axes([0.01, 0.05, 0.56, 0.90])
-    ax_r = fig.add_axes([0.59, 0.08, 0.39, 0.82], projection="polar")
+    fig = plt.figure(figsize=(9, 7.5))
+    ax_t = fig.add_axes([0.01, 0.05, 0.98, 0.90])
     fig.patch.set_facecolor(BG_MAIN)
 
     ax_t.set_xlim(0, 10); ax_t.set_ylim(0, 18); ax_t.axis("off")
@@ -445,13 +444,13 @@ def generate_comparison_image(
 
     METRICS = [
         ("收盤價(元)",    lambda r: f"{r.close:,.1f}" if r.close else "--",          None),
-        ("漲跌(%)",       lambda r: _fmt_pct(r.change_pct),     lambda r: r.change_pct),
-        ("成交量(千張)",  lambda r: f"{r.volume/1000:,.0f}",    None),
-        ("法人(張)",      lambda r: _fmt_chip(r.chip_5d) if r.chip_5d else "--",       lambda r: r.chip_5d),
+        ("漲跌(%)",       lambda r: _fmt_pct(r.change_pct) if r.close else "--", lambda r: r.change_pct if r.close else None),
+        ("成交量(張)",    lambda r: f"{r.volume:,.0f}" if r.close else "--", None),
+        ("法人(張)",      lambda r: _fmt_chip(r.chip_5d) if r.chip_5d else "--",       lambda r: r.chip_5d or None),
         ("月營收年增(%)", lambda r: f"{_arrow(r.rev_yoy)}{abs(r.rev_yoy):.1f}%" if r.rev_yoy else "--", lambda r: r.rev_yoy or None),
         ("殖利率(%)",     lambda r: f"{r.dividend_yield:.1f}%" if r.dividend_yield else "--", lambda r: r.dividend_yield or None),
         ("本益比",        lambda r: f"{r.pe_ratio:.1f}" if r.pe_ratio else "--", None),
-        ("當日強弱",      lambda r: f"{r.model_score:.0f}" if r.close else "--", lambda r: r.model_score),
+        ("當日強弱",      lambda r: f"{r.model_score:.0f}" if r.close else "--", lambda r: r.model_score if r.close else None),
     ]
 
     rh = 14.8 / max(len(METRICS) + 1, 1)
@@ -476,34 +475,6 @@ def generate_comparison_image(
                       color=fg, fontweight="bold" if is_b else "normal")
 
         ax_t.plot([0, 10], [y0, y0], color=CLR_BORDER, lw=0.4)
-
-    # 雷達圖（深色）
-    dims   = ["動能", "價值", "籌碼", "技術", "基本面"]
-    angles = np.linspace(0, 2 * np.pi, len(dims), endpoint=False).tolist()
-    angles += angles[:1]
-
-    ax_r.set_facecolor(BG_ROW_ODD)
-    ax_r.set_ylim(0, 100)
-    ax_r.set_xticks(angles[:-1])
-    ax_r.set_xticklabels(dims, fontsize=9.5, color=TXT_WHITE)
-    ax_r.set_yticks([20, 40, 60, 80, 100])
-    ax_r.set_yticklabels(["", "", "", "", ""], fontsize=0)
-    ax_r.grid(color=CLR_BORDER, linewidth=0.8)
-    ax_r.spines["polar"].set_color(CLR_BORDER)
-
-    handles = []
-    for i, (row, clr) in enumerate(zip(stocks, col_colors)):
-        v = [row.momentum_score, row.value_score, row.chip_score_v,
-             row.tech_score, row.fundamental_score]
-        v += v[:1]
-        ax_r.plot(angles, v, color=clr, lw=2.5)
-        ax_r.fill(angles, v, color=clr, alpha=0.15)
-        handles.append(mpatches.Patch(facecolor=clr, label=f"{row.stock_id} {row.name}"))
-
-    ax_r.legend(handles=handles, loc="upper right", bbox_to_anchor=(1.40, 1.18),
-                fontsize=9, framealpha=0.2,
-                labelcolor=TXT_WHITE, facecolor=BG_GRP_HDR, edgecolor=CLR_BORDER)
-    ax_r.set_title("五維雷達圖", fontsize=11, fontweight="bold", color=TXT_WHITE, pad=20)
 
     fig.savefig(str(output_path), dpi=150, bbox_inches="tight",
                 facecolor=BG_MAIN, edgecolor="none")

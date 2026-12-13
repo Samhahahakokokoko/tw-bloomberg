@@ -70,7 +70,7 @@ def clean(s, limit: int = 90) -> str:
 
 
 _PERIOD = re.compile(r"(?<!\d)(\d{1,3}\s*(日線|日均線|日高|日低)|\d{1,2}\s*(日|天|週|周|個月|分鐘)|(1[0-2]|[1-9])\s*月)")
-_FIGURE = re.compile(r"[\d０-９壹貳叁肆伍陸柒捌玖拾佰仟億兆]|[參萬][拾佰仟萬點元]|[一二兩三四五六七八九十][百千萬]|[上破近逾]萬|百分之|翻倍|[一二兩三四五六七八九十百千半]+\s*個?\s*(萬|億|兆|點|元|塊|成|倍|張|%|％|趴|百分點)")
+_FIGURE = re.compile(r"[萬千百][二兩三四五六七八九]|[看到守站破過上][上住穩到]?萬|[\d０-９壹貳叁肆伍陸柒捌玖拾佰仟億兆]|[參萬][拾佰仟萬點元]|[一二兩三四五六七八九十][百千萬]|[上破近逾]萬|百分之|翻倍|[一二兩三四五六七八九十百千半]+\s*個?\s*(萬|億|兆|點|元|塊|成|倍|張|%|％|趴|百分點)")
 
 
 def no_figures(line: str) -> bool:
@@ -198,7 +198,7 @@ async def read_video(c: httpx.AsyncClient, budget: Budget, vid: str, length: int
         if not covered(usage, b - a):
             raise CouncilError("video not fully processed")
         n = json.loads(text_of(cand))
-        if not max(b - min(TAIL, (b - a) // 10), 1) <= clock(n["last_at"]) <= b + 5:
+        if not max(b - min(TAIL, (b - a) // 10), 1) <= clock(n["last_at"]) <= b + 1:
             raise CouncilError("model stopped before the end")
         out["views"].append(n["view"])
         out["summaries"].append(clean(n["summary"], 60))
@@ -211,9 +211,16 @@ async def read_video(c: httpx.AsyncClient, budget: Budget, vid: str, length: int
     return out
 
 
+CHECK = 2          # 判斷「讀完」的規則版本；舊規則存下來的要重讀
+
+
+def _read(v: dict | None) -> bool:
+    return bool(v and v.get("ok") and v.get("check") == CHECK)
+
+
 def note(video_id: str) -> dict | None:
     v = load()["videos"].get(video_id)
-    return v if v and v.get("ok") else None
+    return v if _read(v) else None
 
 
 def note_text(video_id: str) -> str:
@@ -235,10 +242,13 @@ async def read_news(c: httpx.AsyncClient, budget: Budget, rows: list[tuple[str, 
     return (text, len(rows)) if text else ("", 0)
 
 
-def plain(html: str, pick: str = "", limit: int = 2500) -> str:
+MAX_TEXT = 12000      # 太長的整篇不讀，不拿節錄當全文
+
+
+def plain(html: str, pick: str = "") -> str:
     from bs4 import BeautifulSoup
     soup = BeautifulSoup(html, "lxml")
-    return " ".join(((soup.select_one(pick) if pick else soup) or soup).get_text(" ").split())[:limit]
+    return " ".join(((soup.select_one(pick) if pick else soup) or soup).get_text(" ").split())
 
 
 def _roc(day: str, clock_: str) -> datetime | None:
@@ -262,14 +272,16 @@ async def _announcements(c: httpx.AsyncClient, since: datetime) -> list[tuple[st
                 p = prices.get(str(x.get(code)), {})
                 if at and at >= since and p:
                     title = " ".join(str(x.get("主旨 ") or x.get("主旨") or "").split())
-                    out.append((p.get("close", 0) * p.get("volume", 0), f"重大訊息 {x[code]} {x[name]}：{title[:80]}", " ".join(str(x.get("說明", "")).split())[:1500]))
+                    text = " ".join(str(x.get("說明", "")).split())
+                    if 0 < len(text) <= MAX_TEXT:
+                        out.append((p.get("close", 0) * p.get("volume", 0), f"重大訊息 {x[code]} {x[name]}：{title[:80]}", text))
         except Exception as e:
             logger.warning(f"[council] announcements: {type(e).__name__}")
     return [(t, x) for _, t, x in sorted(out, key=lambda r: -r[0])[:MAX_NEWS]]
 
 
 async def _press(c: httpx.AsyncClient, since: datetime) -> list[tuple[str, str]]:
-    """央行與聯準會新聞稿全文。"""
+    """央行與聯準會新聞稿全文。央行的 RSS 本身就是全文；聯準會要開官網那一頁。"""
     import feedparser
     out = []
     for who, feed, host, pick in (("中央銀行", "https://www.cbc.gov.tw/tw/rss-302-1.xml", "", ""),
@@ -289,17 +301,18 @@ async def _press(c: httpx.AsyncClient, since: datetime) -> list[tuple[str, str]]
                     page.raise_for_status()
                     html = page.text
                 text = await asyncio.to_thread(plain, html, pick)
-                if len(text) > 100:
+                if 100 < len(text) <= MAX_TEXT:
                     out.append((f"{who}：{e.get('title', '')[:80]}", text))
         except Exception as e:
             logger.warning(f"[council] press {who}: {type(e).__name__}")
     return out[:4]
 
 
-async def _news_rows(c: httpx.AsyncClient) -> list[tuple[str, str]]:
+async def _news_rows() -> list[tuple[str, str]]:
     now = _now().replace(tzinfo=None)
     since = now - timedelta(hours=66 if now.weekday() == 0 else 18)
-    press, notes = await asyncio.gather(_press(c, since), _announcements(c, since))
+    async with httpx.AsyncClient(timeout=30, follow_redirects=False) as direct:      # 不跟轉址，內容只會來自上面寫死的官方網址
+        press, notes = await asyncio.gather(_press(direct, since), _announcements(direct, since))
     return press + notes
 
 
@@ -393,7 +406,7 @@ async def _run(dj, day: str, stop_reading: datetime) -> None:
         vids, _, _ = await dj.new_videos(c)
         vids = vids[:MAX_VIDEOS]
         d = await asyncio.to_thread(load)
-        todo = [v for v in vids if not d["videos"].get(v["id"], {}).get("ok")]
+        todo = [v for v in vids if not _read(d["videos"].get(v["id"]))]
         try:
             length = await durations(c, [v["id"] for v in todo])
         except Exception as e:
@@ -413,7 +426,7 @@ async def _run(dj, day: str, stop_reading: datetime) -> None:
                 called = True
                 try:
                     left = max((stop_reading - _now()).total_seconds(), 1)
-                    rec |= await asyncio.wait_for(read_video(c, budget, v["id"], n), left) | {"ok": True, "seconds": n}
+                    rec |= await asyncio.wait_for(read_video(c, budget, v["id"], n), left) | {"ok": True, "check": CHECK, "seconds": n}
                     used += n
                 except Exception as e:
                     logger.warning(f"[council] video {v['id']}: {type(e).__name__}: {e if isinstance(e, CouncilError) else ''}")
@@ -423,12 +436,12 @@ async def _run(dj, day: str, stop_reading: datetime) -> None:
         news, n_news = "", 0
 
         async def get_news():
-            return await read_news(c, budget, await _news_rows(c))
+            return await read_news(c, budget, await _news_rows())
         try:
             news, n_news = await asyncio.wait_for(get_news(), NEWS_TIME)
         except Exception as e:
             logger.warning(f"[council] news: {type(e).__name__}")
-        read = [d["videos"][v["id"]] for v in vids if d["videos"].get(v["id"], {}).get("ok")]
+        read = [d["videos"][v["id"]] for v in vids if _read(d["videos"].get(v["id"]))]
         paper = await asyncio.to_thread(dj.load_paper)
         risk = paper["scan"].get("market")
         if not risk or not dj.done_today(paper["scan"]):

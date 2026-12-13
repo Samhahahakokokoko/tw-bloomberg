@@ -53,8 +53,8 @@ async def get_sentiment_score() -> dict:
 
     # Factor 2: Advance/Decline breadth (weight: ±12)
     try:
-        from .report_screener import _rt_cache
-        prices = {k: v for k, v in _rt_cache.get("prices", {}).items() if not session or _day(v.get("date")) == session}      # 只算同一天
+        from .report_screener import _fetch_rt_cache
+        prices = {k: v for k, v in (await _fetch_rt_cache()).get("prices", {}).items() if not session or _day(v.get("date")) == session}      # 只算同一天
         if prices:
             up   = sum(1 for v in prices.values() if float(v.get("change_pct", 0) or 0) > 0)
             down = sum(1 for v in prices.values() if float(v.get("change_pct", 0) or 0) < 0)

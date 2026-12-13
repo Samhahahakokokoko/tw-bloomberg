@@ -2510,7 +2510,8 @@ async def _run_pcr_alert() -> None:
         if (pcr >= 1.5 or pcr <= 0.6) and data.get("date") != _pcr_alerted["date"]:      # 一天一筆資料，只提醒一次
             report = format_pcr_report(data)
             tag = "市場極度悲觀" if pcr >= 1.5 else "市場過度樂觀"
-            await push_to_admin(f"📊 PCR 警報！{tag}（PCR={pcr:.3f}）\n\n{report[:2000]}")
+            if not await push_to_admin(f"📊 PCR 警報！{tag}（PCR={pcr:.3f}）\n\n{report[:2000]}"):
+                return
             _pcr_alerted["date"] = data.get("date")                                    # 送成功才記
             logger.info(f"[Scheduler] pcr_alert: PCR={pcr}")
     except Exception as e:

@@ -207,10 +207,10 @@ def test_official_texts_are_fetched_by_us_and_filtered_by_time(store, monkeypatc
             return httpx.Response(200, text=feed("https://evil.example/1", ""))
         raise AssertionError(u)
 
-    async def a():
-        async with client(fn) as c:
-            return await ac._news_rows(c)
-    rows = go(a())
+    real, seen = httpx.AsyncClient, []
+    monkeypatch.setattr(ac.httpx, "AsyncClient", lambda **kw: seen.append(kw) or real(transport=httpx.MockTransport(fn)))
+    rows = go(ac._news_rows())
+    assert seen[0]["follow_redirects"] is False
     assert [t for t, _ in rows] == ["中央銀行：新聞稿", "重大訊息 2330 甲：主旨", "重大訊息 9999 甲：主旨"] and rows[1][1] == "說明全文"
 
 
@@ -219,9 +219,9 @@ def test_impossible_timestamps_are_rejected():
 
 
 def test_conclusions_may_not_carry_figures():
-    for ok in ("先等指數站回 20 日線", "觀察 3 天", "外資態度一致"):
+    for ok in ("萬一跌破就停手", "先等指數站回 20 日線", "觀察 3 天", "外資態度一致"):
         assert ac.no_figures(ok), ok
-    for bad in ("外資賣超 80 億", "外資賣超八十億", "跌破 39,424", "跌五成", "上漲 3%", "看１２３", "預估上漲三個百分點", "300月營收", "上看壹萬點", "看三百", "翻倍"):
+    for bad in ("外資賣超 80 億", "外資賣超八十億", "跌破 39,424", "跌五成", "上漲 3%", "看１２３", "預估上漲三個百分點", "300月營收", "上看壹萬點", "看三百", "翻倍", "上看萬八", "挑戰千二", "守住萬一"):
         assert not ac.no_figures(bad), bad
 
 
@@ -250,7 +250,7 @@ def wire(monkeypatch, fn, trading=True):
     async def vids(c):
         return [dict(id="v1", name="甲", title="盤勢"), dict(id="v2", name="乙", title="直播")], 2, 2
 
-    async def rows(c):
+    async def rows():
         return []
 
     async def night(c):
@@ -576,7 +576,7 @@ def test_paper_totals_say_what_they_leave_out():
     from backend.services.paper_trade_service import format_pnl
     p = dict(name="甲", code="1", shares=1, pnl=0, pnl_pct=0, price_missing=True)
     t = format_pnl(dict(positions=[p], realized_pnl=0, unrealized_pnl=0, total_pnl=0))
-    assert "損益未知" in t and "1 檔查無現價" in t
+    assert "損益未知" in t and "1 檔查無現價" in t and "算不出來" in t
 
 
 def test_put_call_alert_is_marked_only_after_line_accepted():
@@ -588,3 +588,98 @@ def test_put_call_alert_is_marked_only_after_line_accepted():
 def test_news_site_that_forbids_ai_is_never_sent_to_a_model():
     s = (ROOT / "scraper/news_scraper.py").read_text(encoding="utf-8")
     assert 'api_key = ""' in s and "udn.com" not in (ROOT / "backend/services/ai_council.py").read_text(encoding="utf-8")
+
+
+def test_a_timestamp_past_the_end_or_an_old_rule_is_not_a_full_read(store):
+    async def a(last):
+        async with client(lambda r: answer(json.dumps({**VIDEO, "last_at": last}), 100)) as c:
+            return await ac.read_video(c, ac.Budget(), "v", 100)
+    assert go(a("01:40"))["view"] == "偏空"
+    with pytest.raises(ac.CouncilError):
+        go(a("01:44"))
+    (store / ac.FILE).write_text(json.dumps({"days": {}, "videos": {"old": {"ok": True, "day": "2026-12-14"}}}), encoding="utf-8")
+    assert ac.note("old") is None
+
+
+def test_an_overlong_release_is_skipped_not_cut(store, monkeypatch):
+    real = httpx.AsyncClient
+    body = "長" * (ac.MAX_TEXT + 1)
+    xml = f"""<rss version="2.0"><channel><title>x</title><item><title>t</title><link>https://www.cbc.gov.tw/1</link><description>{body}</description><pubDate>Mon, 14 Dec 2026 00:00:00 GMT</pubDate></item></channel></rss>"""
+
+    async def a():
+        async with real(transport=httpx.MockTransport(lambda r: httpx.Response(200, text=xml))) as c:
+            return await ac._press(c, datetime(2026, 12, 13))
+    assert go(a()) == []
+
+
+def test_yesterdays_close_never_triggers_a_stop(monkeypatch):
+    from types import SimpleNamespace as N
+    from backend.models import database
+    from backend.services import twse_service as tw, watchlist_monitor as wm
+    item = N(stock_code="2330", stock_name="台積電", target_price=None, stop_loss=120)
+
+    class DB:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return None
+        async def execute(self, q): return N(scalars=lambda: N(all=lambda: [item]))
+    day = {"as_of": "2020-01-02"}
+
+    async def today(c): return {}
+    async def last(c): return {"price": 100, "change_pct": -1.0, **day}
+    async def rsi(c): return None
+    for m, k, v in ((database, "AsyncSessionLocal", DB), (tw, "fetch_trigger_quote", today), (tw, "fetch_realtime_quote", last), (wm, "_fetch_rsi", rsi)):
+        monkeypatch.setattr(m, k, v)
+    r, = go(wm.scan_user_watchlist("U"))
+    assert not r["sl_triggered"] and not r["is_today"] and "停損" not in r["signal"]
+    day["as_of"] = datetime.now(dj.TPE).date().isoformat()
+    assert go(wm.scan_user_watchlist("U"))[0]["sl_triggered"]
+
+
+def test_unknown_valuation_is_null_in_the_api_and_unknown_in_text(monkeypatch):
+    from backend.api import routes
+    from backend.services.paper_trade_service import format_pnl
+
+    async def port(db):
+        return [dict(stock_code="1", market_value=0, pnl=0, pnl_pct=0, current_price=0, pnl_per_share=0, price_missing=True)]
+    monkeypatch.setattr(routes.portfolio_service, "get_portfolio", port)
+    r, = go(routes.list_portfolio(None))
+    assert r["market_value"] is r["pnl"] is r["current_price"] is None
+    p = dict(name="甲", code="1", shares=1, pnl=0, pnl_pct=0, price_missing=True)
+    t = format_pnl(dict(positions=[p], realized_pnl=0, unrealized_pnl=0, total_pnl=0))
+    assert "算不出來" in t and "總損益：+0" not in t
+
+
+def test_cached_quote_keeps_the_point_change(monkeypatch):
+    from backend.services import report_screener as rs, twse_service as tw
+    monkeypatch.setattr(rs, "_rt_cache", {"prices": {"2330": {"close": 110.0, "change": 10.0, "change_pct": 10.0, "date": "2026-12-11"}}})
+    q = go(tw._fetch_twse_daily_quote("2330"))
+    assert (q["change"], q["change_pct"]) == (10.0, 10.0)
+
+
+def test_mood_fetches_breadth_itself(monkeypatch):
+    from backend.services import market_sentiment as ms, report_screener as rs, twse_service as tw
+
+    async def ov():
+        return {"value": 30000, "change": 100, "change_pct": 1.0, "date": "2026-12-11"}
+
+    async def cache():
+        return {"prices": {str(i): {"change_pct": 1 if i % 4 else -1, "date": "2026-12-11"} for i in range(400)}}
+    monkeypatch.setattr(tw, "fetch_market_overview", ov)
+    monkeypatch.setattr(rs, "_rt_cache", {})
+    monkeypatch.setattr(rs, "_fetch_rt_cache", cache)
+    monkeypatch.setattr(ms, "_cache", {})
+    assert go(ms.get_sentiment_score())["score"] > 50
+
+
+def test_admin_push_reports_when_nobody_is_configured(monkeypatch):
+    from backend.models.database import settings
+    from backend.services import line_push
+    monkeypatch.setattr(settings, "admin_line_uid", "")
+    assert go(line_push.push_to_admin("x")) is False
+
+
+def test_web_pages_have_no_sample_data():
+    for f in (ROOT / "frontend/src").rglob("*.jsx"):
+        assert not re.search(r"MOCK|Math\.random|示範資料", f.read_text(encoding="utf-8")), f.name
+    js = "".join(f.read_text(encoding="utf-8") for f in (ROOT / "frontend/dist/assets").glob("*.js"))
+    assert "示範資料" not in js and "世芯-KY" not in js

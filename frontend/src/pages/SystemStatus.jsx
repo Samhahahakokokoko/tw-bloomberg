@@ -8,6 +8,7 @@ const C = {
 };
 
 const STATUS_CFG = {
+  unknown:  { icon: AlertTriangle, color: C.muted,  label: "不明",   dot: "#7090b0" },
   ok:       { icon: CheckCircle,   color: C.green,  label: "正常",   dot: "#00e676" },
   warning:  { icon: AlertTriangle, color: C.yellow, label: "警告",   dot: "#ffd740" },
   error:    { icon: XCircle,       color: C.red,    label: "異常",   dot: "#ff5252" },
@@ -30,7 +31,7 @@ const TYPE_LABEL = {
 };
 
 function StatusDot({ status }) {
-  const cfg = STATUS_CFG[status] || STATUS_CFG.ok;
+  const cfg = STATUS_CFG[status] || STATUS_CFG.unknown;
   return (
     <span style={{
       display: "inline-block", width: 8, height: 8, borderRadius: "50%",
@@ -41,7 +42,7 @@ function StatusDot({ status }) {
 }
 
 function ServiceRow({ name, status, latency_ms, message }) {
-  const cfg  = STATUS_CFG[status] || STATUS_CFG.ok;
+  const cfg  = STATUS_CFG[status] || STATUS_CFG.unknown;
   const Icon = cfg.icon;
   return (
     <div style={{
@@ -90,24 +91,12 @@ function PushStatBadge({ type, count }) {
   );
 }
 
-const MOCK = {
-  overall: "ok",
-  updated_at: "--",
-  services: {
-    railway:  { name: "Railway 服務", status: "ok",      latency_ms: 0,   message: "運行中" },
-    database: { name: "資料庫",       status: "ok",      latency_ms: 2,   message: "連線正常" },
-    twse:     { name: "TWSE API",     status: "ok",      latency_ms: 320, message: "即時報價正常" },
-    line_bot: { name: "LINE Bot",     status: "ok",      latency_ms: 180, message: "Bot 正常" },
-  },
-  push_today: 0,
-  push_by_type: {},
-  last_push_time: "",
-};
+const EMPTY = { overall: "unknown", services: {}, push_by_type: {} };
 
 export default function SystemStatus() {
-  const [data,    setData]    = useState(MOCK);
+  const [data,    setData]    = useState(EMPTY);
   const [loading, setLoading] = useState(false);
-  const [isMock,  setIsMock]  = useState(true);
+  const [failed,  setFailed]  = useState(false);
   const [time,    setTime]    = useState(new Date());
 
   const reload = useCallback(async () => {
@@ -117,9 +106,12 @@ export default function SystemStatus() {
       if (r.ok) {
         const json = await r.json();
         setData(json);
-        setIsMock(false);
-      }
-    } catch {}
+        setFailed(false);
+      } else throw new Error(r.status);
+    } catch {
+      setData(EMPTY);
+      setFailed(true);
+    }
     setLoading(false);
   }, []);
 
@@ -130,8 +122,8 @@ export default function SystemStatus() {
     return () => { clearInterval(tick); clearInterval(refresh); };
   }, [reload]);
 
-  const overall = data.overall || "ok";
-  const cfg     = STATUS_CFG[overall] || STATUS_CFG.ok;
+  const overall = data.overall || "unknown";
+  const cfg     = STATUS_CFG[overall] || STATUS_CFG.unknown;
   const Icon    = cfg.icon;
   const services = Object.values(data.services || {});
   const pushTypes = Object.entries(data.push_by_type || {});
@@ -166,16 +158,16 @@ export default function SystemStatus() {
           </button>
         </div>
 
-        {/* 示範資料提示 */}
-        {isMock && (
+        {/* 查詢失敗 */}
+        {failed && (
           <div style={{ background: "#1a1200", border: `1px solid ${C.yellow}66`, borderRadius: 6, padding: "8px 14px", marginBottom: 16, fontSize: 12, color: C.yellow }}>
-            ⚠ 正在載入中…
+            ⚠ 查不到系統狀態
           </div>
         )}
 
         {/* 整體狀態橫幅 */}
         <div style={{
-          background: OVERALL_BG[overall] || OVERALL_BG.ok,
+          background: OVERALL_BG[overall] || C.surface,
           border: `1px solid ${cfg.color}44`,
           borderRadius: 10,
           padding: "16px 20px",
@@ -188,7 +180,7 @@ export default function SystemStatus() {
           <div>
             <div style={{ fontSize: 16, fontWeight: "bold", color: cfg.color }}>
               {overall === "ok" ? "所有系統正常運作" :
-               overall === "warning" ? "部分服務輕微異常" : "系統發生異常"}
+               overall === "warning" ? "部分服務輕微異常" : overall === "unknown" ? "狀態不明" : "系統發生異常"}
             </div>
             <div style={{ fontSize: 12, color: C.muted, marginTop: 3 }}>
               最後更新：{data.updated_at || "--"}

@@ -138,10 +138,14 @@ async def push_to_user(user_id: str, text: str) -> None:
         raise RuntimeError("LINE did not accept the message")
 
 
-async def push_to_admin(text: str) -> None:
+async def push_to_admin(text: str) -> bool:
+    """送到了回 True；沒有設定管理員就回 False。"""
     from ..models.database import settings
     if settings.admin_line_uid:
         await push_to_user(settings.admin_line_uid, text)
+        return True
+    logger.warning("[push] no admin configured, not sent")
+    return False
 
 
 async def multicast_line_messages(

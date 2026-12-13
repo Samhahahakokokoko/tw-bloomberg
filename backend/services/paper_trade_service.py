@@ -170,9 +170,10 @@ def format_pnl(pnl: dict) -> str:
     lines += [
         "",
         f"💼 已實現損益：{pnl['realized_pnl']:+,.0f} 元",
-        f"📈 未實現損益：{pnl['unrealized_pnl']:+,.0f} 元",
-        f"🎯 總損益：{pnl['total_pnl']:+,.0f} 元",
     ]
     if n := sum(bool(p.get("price_missing")) for p in pnl["positions"]):
-        lines.append(f"⚠️ 有 {n} 檔查無現價，未實現和總損益都沒有算進去")
+        known = "" if n == len(pnl["positions"]) else f"，其他 {len(pnl['positions']) - n} 檔合計 {pnl['unrealized_pnl']:+,.0f} 元"
+        lines.append(f"📈 未實現與總損益：算不出來（{n} 檔查無現價{known}）")
+    else:
+        lines += [f"📈 未實現損益：{pnl['unrealized_pnl']:+,.0f} 元", f"🎯 總損益：{pnl['total_pnl']:+,.0f} 元"]
     return "\n".join(lines)

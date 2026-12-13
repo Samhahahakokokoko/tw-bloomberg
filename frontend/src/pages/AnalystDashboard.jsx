@@ -15,22 +15,6 @@ const TIER_STYLE = {
   C: { color: "#ff5252", bg: "#330011", label: "C 反向"  },
 };
 
-const MOCK_ANALYSTS = [
-  { id: "tsmc_bull", name: "半導體老王", tier: "S", specialty: "半導體,AI", win_rate: 0.71, avg_return: 0.092, total_calls: 45, enabled: true, quality_score: 0.78 },
-  { id: "ai_server", name: "AI伺服器達人", tier: "A", specialty: "AI Server,散熱", win_rate: 0.63, avg_return: 0.058, total_calls: 32, enabled: true, quality_score: 0.64 },
-  { id: "value_inv", name: "存股研究室", tier: "A", specialty: "存股,高股息", win_rate: 0.68, avg_return: 0.041, total_calls: 28, enabled: true, quality_score: 0.61 },
-  { id: "chip_track", name: "籌碼觀察家", tier: "B", specialty: "籌碼,法人", win_rate: 0.52, avg_return: 0.021, total_calls: 19, enabled: true, quality_score: 0.48 },
-  { id: "macro_view", name: "總經視角",  tier: "C", specialty: "總經,ETF",  win_rate: 0.31, avg_return: -0.032, total_calls: 15, enabled: true, quality_score: 0.28 },
-];
-
-const MOCK_CONSENSUS = [
-  { stock: "3661", name: "世芯-KY",  score: 92, tier_str: "S+A", alpha: true, bullish: 4, bearish: 0 },
-  { stock: "2382", name: "廣達",     score: 74, tier_str: "A",   alpha: true, bullish: 3, bearish: 0 },
-  { stock: "3443", name: "創意電子", score: 68, tier_str: "A",   alpha: true, bullish: 2, bearish: 0 },
-  { stock: "2454", name: "聯發科",   score: 45, tier_str: "A",   alpha: false, bullish: 2, bearish: 2, divergent: true },
-  { stock: "6669", name: "緯穎",     score: 61, tier_str: "A",   alpha: true, bullish: 2, bearish: 0 },
-];
-
 function Panel({ title, icon: Icon, children, className = "" }) {
   return (
     <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: "8px", padding: "12px" }} className={className}>
@@ -104,25 +88,25 @@ export default function AnalystDashboard() {
   const [selected, setSelected]   = useState(null);
   const [filter,   setFilter]     = useState("ALL");
   const [loading,  setLoading]    = useState(true);
-  const [isMock,   setIsMock]     = useState(false);
+  const [noData,   setNoData]     = useState(false);
   const [dataErr,  setDataErr]    = useState(null);
 
   const reload = useCallback(async () => {
     setLoading(true);
-    let usedMock = false;
+    let empty = false;
     let errMsg   = null;
     try {
       const r = await fetch("/api/analysts").then(r => r.ok ? r.json() : Promise.reject(`HTTP ${r.status}`));
       if (r?.analysts?.length) {
         setAnalysts(r.analysts);
       } else {
-        setAnalysts(MOCK_ANALYSTS);
-        usedMock = true;
+        setAnalysts([]);
+        empty = true;
         errMsg = "分析師 API 回傳空資料";
       }
     } catch (e) {
-      setAnalysts(MOCK_ANALYSTS);
-      usedMock = true;
+      setAnalysts([]);
+      empty = true;
       errMsg = `分析師資料無法載入（${e}）`;
     }
     try {
@@ -130,15 +114,15 @@ export default function AnalystDashboard() {
       if (c?.consensus?.length) {
         setConsensus(c.consensus);
       } else {
-        setConsensus(MOCK_CONSENSUS);
-        usedMock = true;
+        setConsensus([]);
+        empty = true;
       }
     } catch {
-      setConsensus(MOCK_CONSENSUS);
-      usedMock = true;
+      setConsensus([]);
+      empty = true;
     }
-    setIsMock(usedMock);
-    setDataErr(usedMock ? (errMsg || "部分資料使用示範內容") : null);
+    setNoData(empty);
+    setDataErr(empty ? (errMsg || "還沒有共識資料") : null);
     setLoading(false);
   }, []);
 
@@ -151,17 +135,15 @@ export default function AnalystDashboard() {
     { subject: "勝率",   value: sel.win_rate * 100 },
     { subject: "平均報酬", value: Math.max(0, sel.avg_return * 100 + 5) * 5 },
     { subject: "品質分",  value: sel.quality_score * 100 },
-    { subject: "一致性",  value: 60 },
-    { subject: "不追高",  value: 70 },
   ] : [];
 
   return (
     <div style={{ background: C.bg, minHeight: "100vh", padding: "12px", fontFamily: "monospace" }}>
 
       {/* 資料狀態提示條 */}
-      {isMock && (
+      {noData && (
         <div style={{ background: "#332200", border: `1px solid ${C.yellow}`, borderRadius: 6, padding: "6px 12px", fontSize: 11, color: C.yellow, marginBottom: 8 }}>
-          ⚠️ 示範資料 — {dataErr || "目前顯示模擬數據，非即時市場資料"}
+          ⚠️ 沒有資料 — {dataErr}
         </div>
       )}
 

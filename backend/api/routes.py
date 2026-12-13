@@ -79,7 +79,8 @@ async def get_institutional(stock_code: str):
 
 @router.get("/portfolio")
 async def list_portfolio(db: AsyncSession = Depends(get_db)):
-    return await portfolio_service.get_portfolio(db)
+    gap = dict.fromkeys(("current_price", "market_value", "pnl", "pnl_pct", "pnl_per_share"))      # 查無現價 → null，不是 0
+    return [{**h, **gap} if h["price_missing"] else h for h in await portfolio_service.get_portfolio(db)]
 
 
 @router.post("/portfolio", status_code=201)

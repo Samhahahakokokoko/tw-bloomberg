@@ -1657,8 +1657,8 @@ async def _cmd_quote(code: str) -> list:
 
         name = quote.get("name") or code
         price = float(quote.get("close") or quote.get("price") or 0)
-        change = float(quote.get("change") or 0)
         change_pct = float(quote.get("change_pct") or 0)
+        change = float(quote["change"] if quote.get("change") is not None else price - price / (1 + change_pct / 100) if change_pct > -100 else 0)
         high   = float(quote.get("high") or 0)
         low    = float(quote.get("low") or 0)
         volume = int(quote.get("volume") or 0)
@@ -1855,8 +1855,7 @@ async def _cmd_portfolio(uid: str) -> list:
         total_pct = total_pnl / total_cost * 100 if total_cost else 0
         lines += [
             "─" * 20,
-            f"總市值：{total_mv:,.0f}",
-            f"總損益：{total_pnl:+,.0f} ({total_pct:+.1f}%)",
+            *([f"總市值：{total_mv:,.0f}", f"總損益：{total_pnl:+,.0f} ({total_pct:+.1f}%)"] if total_mv else ["總市值與損益：查不到現價，算不出來"]),
         ]
         if note := portfolio_service.missing_note(holdings):
             lines.append(note)
@@ -5979,7 +5978,7 @@ async def _cmd_compare_image(codes: list[str], uid: str) -> list:
     codes = codes[:3]
     asyncio.create_task(_compare_bg(codes, uid))
     return [_text(
-        f"正在產生比較圖：{' vs '.join(codes)}\n包含五維雷達圖…",
+        f"正在產生比較圖：{' vs '.join(codes)}…",
         qr_items(("📊 全維度", "/report all"), ("📋 選單", "/screen"))
     )]
 
