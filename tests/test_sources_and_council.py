@@ -114,6 +114,7 @@ def test_screener_without_flow_data_shows_zero_not_the_demo_number(monkeypatch):
 def store(tmp_path, monkeypatch):
     monkeypatch.setattr(ac, "data_file", lambda n: tmp_path / n)
     monkeypatch.setattr(ac, "PAUSE", 0)
+    monkeypatch.setattr(ac, "_mem", None)
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     monkeypatch.setenv("YOUTUBE_API_KEY", "yt-key")
     monkeypatch.setattr(ac, "_now", lambda: datetime(2026, 12, 14, 7, 45, tzinfo=dj.TPE))
@@ -127,7 +128,7 @@ def answer(text, sec=None, finish="STOP", **cand):
     return httpx.Response(200, json=js)
 
 
-VIDEO = dict(view="偏空", summary="先不要追高", points=["大盤在 39424 有壓力", "加入會員看更多"], levels=["39424 月線"], stocks=[], promotes=True, last_at="09:55")
+VIDEO = dict(view="偏空", summary="先不要追高", points=["大盤在 39424 有壓力", "加入會員看更多"], levels=["39424 月線"], stocks=[], promotes=True, last_at="09:58")
 JUDGE = dict(stance="等待確認", summary="先等指數站回 20 日線再說", bull="美股半導體上漲", bear="會跌到 12345", disagree="反彈是否延續", wait_for=["收盤站回 60 日線", "看 99999"])
 
 
@@ -141,7 +142,7 @@ def test_durations_and_chunks():
 
 
 def test_video_counts_only_when_every_second_was_processed():
-    async def a(sec, last="16:30"):
+    async def a(sec, last="16:38"):
         async with client(lambda r: answer(json.dumps(VIDEO | {"last_at": last}), sec)) as c:
             return await ac.read_video(c, ac.Budget(), "abc", 1000)
     import os
@@ -201,8 +202,10 @@ def test_official_texts_are_fetched_by_us_and_filtered_by_time(store, monkeypatc
             return httpx.Response(200, json=[ann("9999", "1151214"), ann("2330", "1151214"), ann("2330", "1151201"), ann("1111", "1151214")])
         if "t187ap04_O" in u:
             return httpx.Response(500)
-        if "cbc.gov.tw" in u:
-            return httpx.Response(200, text=feed("https://www.cbc.gov.tw/1", "<p>" + "央行內文" * 40 + "</p>"))
+        if u.endswith("rss-302-1.xml"):
+            return httpx.Response(200, text=feed("https://www.cbc.gov.tw/tw/cp-302-1.html", "只是摘要" * 60))
+        if "cp-302-1" in u:
+            return httpx.Response(200, text="<nav>選單</nav><section class='cp'>" + "央行內文" * 40 + "</section>")
         if u.endswith("press_monetary.xml"):
             return httpx.Response(200, text=feed("https://evil.example/1", ""))
         raise AssertionError(u)
@@ -211,7 +214,7 @@ def test_official_texts_are_fetched_by_us_and_filtered_by_time(store, monkeypatc
     monkeypatch.setattr(ac.httpx, "AsyncClient", lambda **kw: seen.append(kw) or real(transport=httpx.MockTransport(fn)))
     rows = go(ac._news_rows())
     assert seen[0]["follow_redirects"] is False
-    assert [t for t, _ in rows] == ["中央銀行：新聞稿", "重大訊息 2330 甲：主旨", "重大訊息 9999 甲：主旨"] and rows[1][1] == "說明全文"
+    assert [t for t, _ in rows] == ["中央銀行：新聞稿", "重大訊息 2330 甲：主旨", "重大訊息 9999 甲：主旨"] and rows[1][1] == "說明全文" and rows[0][1] == "央行內文" * 40
 
 
 def test_impossible_timestamps_are_rejected():
@@ -219,9 +222,9 @@ def test_impossible_timestamps_are_rejected():
 
 
 def test_conclusions_may_not_carry_figures():
-    for ok in ("萬一跌破就停手", "先等指數站回 20 日線", "觀察 3 天", "外資態度一致"):
+    for ok in ("萬一跌破就停手", "千萬不要追高", "先等指數站回 20 日線", "觀察 3 天", "外資態度一致"):
         assert ac.no_figures(ok), ok
-    for bad in ("外資賣超 80 億", "外資賣超八十億", "跌破 39,424", "跌五成", "上漲 3%", "看１２３", "預估上漲三個百分點", "300月營收", "上看壹萬點", "看三百", "翻倍", "上看萬八", "挑戰千二", "守住萬一"):
+    for bad in ("外資賣超 80 億", "外資賣超八十億", "跌破 39,424", "跌五成", "上漲 3%", "看１２３", "預估上漲三個百分點", "300月營收", "上看壹萬點", "看三百", "翻倍", "上看萬八", "挑戰千二", "守住萬一", "目標十七", "看二零二五"):
         assert not ac.no_figures(bad), bad
 
 
@@ -335,6 +338,7 @@ def test_no_video_is_started_when_only_debate_time_is_left(store, monkeypatch):
 @pytest.mark.parametrize("content", ["[]", "{\"days\": [1], \"videos\": {\"a\": 1}}", "not json"])
 def test_a_damaged_council_file_does_not_stop_the_morning_message(store, content):
     (store / ac.FILE).write_text(content, encoding="utf-8")
+    ac.load()
     assert ac.council_text().startswith("🤖 AI 討論：今天沒有完成") and ac.note("a") is None
 
 
@@ -595,8 +599,9 @@ def test_a_timestamp_past_the_end_or_an_old_rule_is_not_a_full_read(store):
         async with client(lambda r: answer(json.dumps({**VIDEO, "last_at": last}), 100)) as c:
             return await ac.read_video(c, ac.Budget(), "v", 100)
     assert go(a("01:40"))["view"] == "偏空"
-    with pytest.raises(ac.CouncilError):
-        go(a("01:44"))
+    for bad in ("01:44", "01:41", "01:30"):
+        with pytest.raises(ac.CouncilError):
+            go(a(bad))
     (store / ac.FILE).write_text(json.dumps({"days": {}, "videos": {"old": {"ok": True, "day": "2026-12-14"}}}), encoding="utf-8")
     assert ac.note("old") is None
 
@@ -604,12 +609,17 @@ def test_a_timestamp_past_the_end_or_an_old_rule_is_not_a_full_read(store):
 def test_an_overlong_release_is_skipped_not_cut(store, monkeypatch):
     real = httpx.AsyncClient
     body = "長" * (ac.MAX_TEXT + 1)
-    xml = f"""<rss version="2.0"><channel><title>x</title><item><title>t</title><link>https://www.cbc.gov.tw/1</link><description>{body}</description><pubDate>Mon, 14 Dec 2026 00:00:00 GMT</pubDate></item></channel></rss>"""
+    xml = f"""<rss version="2.0"><channel><title>x</title><item><title>t</title><link>https://www.cbc.gov.tw/tw/cp-302-1.html</link><description>摘要</description><pubDate>Mon, 14 Dec 2026 00:00:00 GMT</pubDate></item></channel></rss>"""
 
     async def a():
-        async with real(transport=httpx.MockTransport(lambda r: httpx.Response(200, text=xml))) as c:
+        async with real(transport=httpx.MockTransport(lambda r: httpx.Response(200, text=xml if "rss" in str(r.url) else page))) as c:
             return await ac._press(c, datetime(2026, 12, 13))
+    page = f"<section class='cp'>{body}</section>"
     assert go(a()) == []
+    page = "<p>" + "找不到內文區塊" * 50 + "</p>"
+    assert go(a()) == []
+    page = "<section class='cp'>" + "全文" * 80 + "</section>"
+    assert len(go(a())) == 1
 
 
 def test_yesterdays_close_never_triggers_a_stop(monkeypatch):
@@ -632,6 +642,11 @@ def test_yesterdays_close_never_triggers_a_stop(monkeypatch):
     r, = go(wm.scan_user_watchlist("U"))
     assert not r["sl_triggered"] and not r["is_today"] and "停損" not in r["signal"]
     day["as_of"] = datetime.now(dj.TPE).date().isoformat()
+    r, = go(wm.scan_user_watchlist("U"))
+    assert r["is_today"] and not r["sl_triggered"]                # 收盤檔案只拿來顯示
+
+    async def live(c): return {"price": 100, "change_pct": -1.0, **day}
+    monkeypatch.setattr(tw, "fetch_trigger_quote", live)
     assert go(wm.scan_user_watchlist("U"))[0]["sl_triggered"]
 
 
@@ -683,3 +698,67 @@ def test_web_pages_have_no_sample_data():
         assert not re.search(r"MOCK|Math\.random|示範資料", f.read_text(encoding="utf-8")), f.name
     js = "".join(f.read_text(encoding="utf-8") for f in (ROOT / "frontend/dist/assets").glob("*.js"))
     assert "示範資料" not in js and "世芯-KY" not in js
+
+
+def test_morning_message_never_waits_for_the_council_file(store, monkeypatch):
+    def slow(*a):
+        raise AssertionError("disk read")
+    monkeypatch.setattr(ac, "read_json", slow)
+    assert "AI 討論" in go(dj.talk_text())
+
+    async def vids(c):
+        return [dict(id="v", name="甲", title="題目")], 1, 1
+    monkeypatch.setattr(dj, "new_videos", vids)
+    assert "沒讀內容" in go(dj.analysts_text(None))
+
+
+def test_keys_are_never_carried_to_a_redirect_target(store):
+    hosts = []
+
+    def fn(r):
+        hosts.append(r.url.host)
+        return httpx.Response(307, headers={"location": "https://evil.example/x"})
+
+    async def a(call):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(fn), follow_redirects=True) as c:
+            with pytest.raises(ac.CouncilError):
+                await call(c)
+    go(a(lambda c: ac.gemini(c, ac.Budget(), [{"text": "x"}])))
+    go(a(lambda c: ac.durations(c, ["v"])))
+    assert "evil.example" not in hosts
+
+
+def test_missing_change_is_unknown_not_flat():
+    from backend.services import report_screener as rs, twse_service as tw
+    q = tw._normalize_twse_quote({"Code": "1", "ClosingPrice": "10", "Change": "--"})
+    assert "change" not in q and "change_pct" not in q and q["price"] == 10
+    q = tw._normalize_tpex_quote({"Close": "11", "Change": "+1.0 "})
+    assert (q["change"], q["change_pct"]) == (1.0, 10.0)
+    assert tw._change("10", "0.0000") == {"change": 0.0, "change_pct": 0.0}
+    assert rs._live_row("1", {"1": {"close": 10.0}}, {}) is None
+
+
+def test_mood_refetches_when_the_cache_is_from_an_older_day(monkeypatch):
+    from backend.services import market_sentiment as ms, report_screener as rs, twse_service as tw
+    rt = {"ts": 1, "prices": {str(i): {"change_pct": 1, "date": "2026-12-10"} for i in range(200)}}
+
+    async def ov():
+        return {"value": 30000, "change": 100, "change_pct": 1.0, "date": "2026-12-11"}
+
+    async def cache():
+        if not rt["ts"]:
+            rt.update(ts=2, prices={k: {**v, "date": "2026-12-11"} for k, v in rt["prices"].items()})
+        return rt
+    for m, k, v in ((tw, "fetch_market_overview", ov), (rs, "_rt_cache", rt), (rs, "_fetch_rt_cache", cache), (ms, "_cache", {})):
+        monkeypatch.setattr(m, k, v)
+    assert "breadth" in go(ms.get_sentiment_score())["factors"]
+
+
+def test_breadth_without_prices_gives_no_score(monkeypatch):
+    from backend.services import market_breadth as mb, report_screener as rs
+
+    async def empty():
+        return {}
+    monkeypatch.setattr(rs, "_fetch_rt_cache", empty)
+    with pytest.raises(sp.NoRealData):
+        go(mb.calculate_breadth())

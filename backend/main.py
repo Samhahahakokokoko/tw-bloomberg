@@ -130,6 +130,9 @@ async def lifespan(app: FastAPI):
             from backend.services.report_screener import _fetch_rt_cache
 
             asyncio.create_task(_fetch_rt_cache())
+            from backend.services.ai_council import load as _load_council
+
+            asyncio.create_task(asyncio.to_thread(_load_council))      # 早報只看記憶體，所以先載入
             logger.info("TWSE cache warm-up scheduled")
         except Exception as _ce:
             logger.warning(f"Cache warm-up failed: {_ce}")

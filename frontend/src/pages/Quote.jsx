@@ -79,7 +79,7 @@ export default function Quote() {
         <div className="grid grid-cols-2 gap-3">
           <Card title={`${quote.name} (${quote.code})`}>
             <div className="text-4xl font-bold text-terminal-text mb-2">{quote.price}</div>
-            <PriceTag value={quote.change || 0} pct={quote.change_pct} />
+            {quote.change == null ? <span className="text-terminal-muted">漲跌不明</span> : <PriceTag value={quote.change} pct={quote.change_pct ?? undefined} />}
             <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
               <span className={quote.is_realtime ? "text-terminal-green" : "text-terminal-yellow"}>
                 {quote.source_label || (quote.is_realtime ? "即時" : "收盤")}

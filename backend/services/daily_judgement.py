@@ -607,14 +607,9 @@ async def new_videos(c) -> tuple[list[dict], int, int]:
 
 
 async def analysts_text(c) -> str:
-    async def read_notes() -> dict:
-        from .ai_council import load
-        try:
-            return (await asyncio.wait_for(asyncio.to_thread(load), 3))["videos"]
-        except Exception as e:
-            logger.warning(f"[judgement] video notes: {type(e).__name__}")
-            return {}
-    (vids, ok, total), notes = await asyncio.gather(new_videos(c), read_notes())      # 同時進行，不多等
+    from .ai_council import peek
+    vids, ok, total = await new_videos(c)
+    notes = peek()["videos"]
     if not total:
         return ""
     if not ok:
@@ -676,7 +671,7 @@ def fit(parts: list[str], foot: str, limit: int = 4900) -> str:
 
 async def talk_text() -> str:
     from .ai_council import council_text
-    return await asyncio.wait_for(asyncio.to_thread(council_text), 3)
+    return council_text()
 
 
 async def build_message(uid: str, notice: str = "") -> str:

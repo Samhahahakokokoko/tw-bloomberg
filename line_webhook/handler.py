@@ -1657,15 +1657,14 @@ async def _cmd_quote(code: str) -> list:
 
         name = quote.get("name") or code
         price = float(quote.get("close") or quote.get("price") or 0)
-        change_pct = float(quote.get("change_pct") or 0)
-        change = float(quote["change"] if quote.get("change") is not None else price - price / (1 + change_pct / 100) if change_pct > -100 else 0)
+        change, change_pct = quote.get("change"), quote.get("change_pct")
         high   = float(quote.get("high") or 0)
         low    = float(quote.get("low") or 0)
         volume = int(quote.get("volume") or 0)
         source = quote.get("source", "")
         data_time = quote.get("as_of") or quote.get("timestamp") or quote.get("date") or ""
         logger.debug(f"[quote] code={code} price={price}")
-        sign = "+" if change >= 0 else "-"
+        move = "（漲跌不明）" if None in (change, change_pct) else f"{change:+.2f} ({change_pct:+.2f}%)"
         source_label = quote.get("source_label") or ("即時" if "mis" in source else "收盤")
         stale_note = "\n⚠️ 資料非今日" if quote.get("is_stale") else ""
 
@@ -1679,7 +1678,7 @@ async def _cmd_quote(code: str) -> list:
 
         text = (
             f"📊 {code} {name}\n"
-            f"價格：{price}元  {sign}{abs(change):.2f} ({sign}{abs(change_pct):.2f}%)\n"
+            f"價格：{price}元  {move}\n"
             f"{hl_str}{vol_str}{rsi_str}"
             f"資料：{source_label} {data_time}{stale_note}"
         )
@@ -1853,9 +1852,10 @@ async def _cmd_portfolio(uid: str) -> list:
             total_pnl  += pnl
 
         total_pct = total_pnl / total_cost * 100 if total_cost else 0
+        part = "查得到現價的" if portfolio_service.missing_note(holdings) else "總"
         lines += [
             "─" * 20,
-            *([f"總市值：{total_mv:,.0f}", f"總損益：{total_pnl:+,.0f} ({total_pct:+.1f}%)"] if total_mv else ["總市值與損益：查不到現價，算不出來"]),
+            *([f"{part}市值：{total_mv:,.0f}", f"{part}損益：{total_pnl:+,.0f} ({total_pct:+.1f}%)"] if total_mv else ["總市值與損益：查不到現價，算不出來"]),
         ]
         if note := portfolio_service.missing_note(holdings):
             lines.append(note)
@@ -6227,7 +6227,11 @@ async def _cmd_rs(uid: str) -> list:
     """/rs — 今日相對強度排行"""
     try:
         from backend.services.rs_engine import get_top20, format_rs_ranking, get_rs_qr
+        from backend.services.report_screener import _fetch_rt_cache
+        await _fetch_rt_cache()
         records = get_top20()
+        if not records:
+            return [_text("❌ 目前抓不到收盤資料，無法排行")]
         text    = format_rs_ranking(records)
         qr      = get_rs_qr(records)
         return [TextMessage(text=text, quick_reply=_make_qr(qr))]
@@ -6240,7 +6244,7 @@ async def _cmd_breadth(uid: str) -> list:
     """/breadth — 市場廣度快照"""
     try:
         from backend.services.market_breadth import calculate_breadth
-        snap = calculate_breadth()
+        snap = await calculate_breadth()
         text = snap.summary_text()
         qr = _qr_postback(
             ("📊 大盤行情", "act=market_card"),
@@ -6249,7 +6253,7 @@ async def _cmd_breadth(uid: str) -> list:
         return [TextMessage(text=text, quick_reply=_make_qr(qr))]
     except Exception as e:
         logger.error(f"[breadth] {e}")
-        return [_text("❌ 廣度計算失敗，請稍後再試")]
+        return [_text(_fmt_err("廣度計算失敗", e))]
 
 
 async def _cmd_journal(uid: str, stock_id: str | None = None) -> list:

@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from loguru import logger
 
+from ..utils.source_policy import NoRealData, no_data
+
 
 @dataclass
 class BreadthSnapshot:
@@ -40,16 +42,16 @@ class BreadthSnapshot:
         )
 
 
-def calculate_breadth() -> BreadthSnapshot:
+async def calculate_breadth() -> BreadthSnapshot:
     """
     用證交所與櫃買中心的收盤計算，只算成交 200 張以上的普通股。
     """
     snap = BreadthSnapshot(date=datetime.now().strftime("%Y-%m-%d"))
     try:
-        from .report_screener import all_screener
-        rows = all_screener(5000)
+        from .report_screener import async_all_screener
+        rows = await async_all_screener(5000)
         if not rows:
-            return snap
+            no_data("市場廣度")
 
         advances   = sum(1 for r in rows if r.change_pct > 0)
         declines   = sum(1 for r in rows if r.change_pct < 0)
@@ -73,6 +75,8 @@ def calculate_breadth() -> BreadthSnapshot:
         snap.breadth_score = round(score, 1)
         snap.warning       = advances / max(advances + declines, 1) < 0.2      # 全市場八成下跌
 
+    except NoRealData:
+        raise
     except Exception as e:
         logger.warning(f"[market_breadth] calculate failed: {e}")
 
@@ -131,7 +135,7 @@ async def push_breadth_warning(snap: BreadthSnapshot):
 async def run_breadth_check():
     """排程入口：計算廣度 + 必要時推送警告"""
     try:
-        snap = calculate_breadth()
+        snap = await calculate_breadth()
         logger.info(
             f"[market_breadth] advances={snap.advances} declines={snap.declines}"
             f" strong={snap.strong_pct:.0f}% score={snap.breadth_score:.0f}"

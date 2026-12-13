@@ -124,7 +124,7 @@ async def _fetch_twse_daily_quote(stock_code: str) -> dict:
             return {
                 "code": stock_code, "name": p.get("name", stock_code),
                 "price": p["close"], "close": p["close"],
-                "change": p.get("change"), "change_pct": p.get("change_pct", 0),
+                **{k: p[k] for k in ("change", "change_pct") if k in p},
                 "volume": p.get("volume", 0),
                 "source": "rt_cache_daily", "source_label": "TWSE 收盤",
                 "is_realtime": False, "as_of": p.get("date", ""),
@@ -279,6 +279,15 @@ async def fetch_stock_list() -> list[dict]:
     return []
 
 
+def _change(price, change) -> dict:
+    """漲跌欄位看不懂（--、空白、X）就不給，不當成平盤。"""
+    try:
+        c, p = float(str(change).replace(",", "").strip()), float(str(price).replace(",", "").strip())
+    except ValueError:
+        return {}
+    return {"change": c, "change_pct": round(c / (p - c) * 100, 2)} if p > 0 and p != c else {}
+
+
 def _normalize_twse_quote(item: dict) -> dict:
     date = item.get("Date", "")
     iso_date = _twse_date_to_iso(date)
@@ -290,8 +299,7 @@ def _normalize_twse_quote(item: dict) -> dict:
         "high": _safe_float(item.get("HighestPrice")),
         "low": _safe_float(item.get("LowestPrice")),
         "volume": _parse_int(item.get("TradeVolume")) // 1000,
-        "change": _safe_float(item.get("Change")),
-        "change_pct": _calc_pct(item.get("ClosingPrice"), item.get("Change")),
+        **_change(item.get("ClosingPrice"), item.get("Change")),
         "date": date,
         "source": "twse_daily_close",
         "source_label": "TWSE 收盤",
@@ -314,8 +322,7 @@ def _normalize_tpex_quote(item: dict) -> dict:
         "high": _safe_float(item.get("High")),
         "low": _safe_float(item.get("Low")),
         "volume": _parse_int(item.get("TradingShares")) // 1000,
-        "change": _safe_float(item.get("Change")),
-        "change_pct": _calc_pct(item.get("Close"), item.get("Change")),
+        **_change(item.get("Close"), item.get("Change")),
         "date": date,
         "source": "tpex_daily_close",
         "source_label": "TPEx 收盤",

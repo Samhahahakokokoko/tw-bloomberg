@@ -80,7 +80,7 @@ export default function Portfolio() {
       <div className="flex items-center justify-between border-b border-terminal-border pb-3">
         <h1 className="text-terminal-accent text-lg font-bold tracking-widest">◈ PORTFOLIO</h1>
         <div className="text-right text-sm">
-          <div className="text-terminal-muted text-xs">總市值</div>
+          <div className="text-terminal-muted text-xs">{missing ? "查得到現價的市值" : "總市值"}</div>
           <div className="text-terminal-text font-bold">{priced.length || !holdings.length ? totalMV.toLocaleString() : "查不到現價"}</div>
           {priced.length > 0 && <PriceTag value={totalPnL} />}
           {missing > 0 && <div className="text-terminal-muted text-xs">{missing} 檔查無現價，未計入</div>}

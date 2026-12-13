@@ -451,6 +451,7 @@ async def _fetch_rt_cache() -> dict:
     [FIX-1] 從 TWSE OpenAPI 批次抓取所有上市股票的今日收盤/量/法人。
     結果快取 5 分鐘，避免重複呼叫。
     """
+    from .twse_service import _change
     now = datetime.now()
     ts  = _rt_cache.get("ts")
     if ts and (now - ts).total_seconds() < _RT_TTL_SECONDS:
@@ -483,20 +484,16 @@ async def _fetch_rt_cache() -> dict:
                                 return default
 
                         close  = _sf(item.get("ClosingPrice"))
-                        change = _sf(item.get("Change"))
                         vol_str = str(item.get("TradeVolume", "") or "").replace(",", "")
                         vol    = int(vol_str) if vol_str and vol_str.lstrip("-").isdigit() else 0
 
                         if close <= 0:
                             continue   # 無成交收盤，跳過
 
-                        prev   = close - change
-                        pct    = round(change / prev * 100, 2) if prev and prev != 0 else 0.0
                         # 台股成交量單位為「股」，轉換為「張（1000股）」
                         prices[code] = {
                             "close":      close,
-                            "change":     change,
-                            "change_pct": pct,
+                            **_change(item.get("ClosingPrice"), item.get("Change")),
                             "volume":     vol // 1000,   # 股 → 張（整數）
                             "name":       str(item.get("Name", "") or ""),
                             "date":       _iso_day(item.get("Date")),
@@ -591,19 +588,15 @@ async def _fetch_rt_cache() -> dict:
                         continue
                     try:
                         close  = _sf_tpex(item.get("Close"))
-                        change = _sf_tpex(item.get("Change"))
                         vol_s  = str(item.get("TradingShares", "") or "").replace(",", "")
                         vol    = int(vol_s) if vol_s.isdigit() else 0
                         if close <= 0:
                             continue
-                        prev = close - change
-                        pct  = round(change / prev * 100, 2) if prev and prev != 0 else 0.0
                         entry = {
                             "close":      close,
-                            "change_pct": pct,
+                            **_change(item.get("Close"), item.get("Change")),
                             "volume":     vol // 1000,   # 股 → 張
                             "name":       str(item.get("CompanyName", "") or ""),
-                            "change":     change,
                             "date":       _iso_day(item.get("Date")),
                         }
                         prices[code] = entry
@@ -676,11 +669,11 @@ def _build_rows(raw_list: list[dict]) -> list[StockRow]:
 # ── 篩選器 ───────────────────────────────────────────────────────────────────
 
 def _live_row(code: str, prices: dict, chips: dict, rank: int = 99) -> Optional[StockRow]:
-    """一檔股票的真實資料；沒有收盤價就回傳 None。分數只由當日漲跌與法人買賣超換算。"""
+    """一檔股票的真實資料；沒有收盤價或漲跌就回傳 None。分數只由當日漲跌與法人買賣超換算。"""
     p = prices.get(code) or {}
     close = float(p.get("close", 0) or 0)
-    if close <= 0:
-        return None
+    if close <= 0 or "change_pct" not in p:
+        return None                     # 沒有漲跌資料也不排名，不當成平盤
     chg, known, c = float(p.get("change_pct", 0) or 0), _POOL_FUNDAMENTAL.get(code, {}), chips.get(code) or {}
     inst = float((c.get("foreign_net", 0) or 0) + (c.get("trust_net", 0) or 0))
     fund = _fund["rows"].get(code, {})

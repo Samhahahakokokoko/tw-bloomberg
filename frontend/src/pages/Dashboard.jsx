@@ -93,7 +93,7 @@ export default function Dashboard() {
           )}
         </Card>
 
-        <Card title="總市值">
+        <Card title={missing ? "查得到現價的市值" : "總市值"}>
           <div className="text-2xl font-bold text-terminal-text">
             {totalMV ? `$${(totalMV / 10000).toFixed(1)}萬` : "—"}
           </div>

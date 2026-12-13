@@ -41,7 +41,10 @@ async def scan_user_watchlist(uid: str) -> list[dict]:
     # Fetch quotes and RSI for all stocks in parallel
     async def _fetch_quote_safe(code):
         try:
-            return code, await fetch_trigger_quote(code) or await fetch_realtime_quote(code)      # 先用今天的，沒有才用最近收盤
+            live = await fetch_trigger_quote(code)
+            if live:
+                return code, {**live, "can_trigger": True}
+            return code, await fetch_realtime_quote(code)      # 只拿來顯示，不觸發停損停利
         except Exception as e:
             return code, {}
 
@@ -65,7 +68,7 @@ async def scan_user_watchlist(uid: str) -> list[dict]:
             rsi = None
 
         today = str(q.get("as_of") or "")[:10] == (datetime.utcnow() + timedelta(hours=8)).strftime("%Y-%m-%d")
-        target, stop = (item.target_price, item.stop_loss) if today else (None, None)      # 停損停利只看今天的價格
+        target, stop = (item.target_price, item.stop_loss) if q.get("can_trigger") else (None, None)      # 停損停利只看今天的成交報價
         signal = _evaluate_signal(price, chg, vol, target, stop)
 
         results.append({
