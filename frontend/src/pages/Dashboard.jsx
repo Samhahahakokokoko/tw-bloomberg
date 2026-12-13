@@ -84,7 +84,7 @@ export default function Dashboard() {
               <div className="text-2xl font-bold text-terminal-text">
                 {market.value?.toLocaleString()}
               </div>
-              <PriceTag value={market.change || 0} pct={market.change_pct} />
+              <PriceTag value={market.change} pct={market.change_pct} />
             </div>
           ) : marketErr ? (
             <div className="text-terminal-red text-xs">⚠️ API 連線失敗</div>

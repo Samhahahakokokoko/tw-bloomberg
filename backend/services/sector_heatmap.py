@@ -56,16 +56,17 @@ async def fetch_sector_changes() -> dict[str, float]:
         async def _safe_fetch(code):
             try:
                 q = await fetch_realtime_quote(code)
-                return code, float(q.get("change_pct", 0) or 0) if q else (code, 0.0)
+                return code, (q or {}).get("change_pct")
             except Exception as e:
-                return code, 0.0
+                return code, None
 
         results = await _asyncio.gather(*[_safe_fetch(c) for c in all_codes])
         chg_map = dict(results)
 
         for sector, codes in SECTOR_REPR.items():
-            changes = [chg_map[c] for c in codes[:2] if c in chg_map]
-            sector_chg[sector] = sum(changes) / len(changes) if changes else 0.0
+            changes = [chg_map[c] for c in codes[:2] if chg_map.get(c) is not None]
+            if changes:
+                sector_chg[sector] = sum(changes) / len(changes)
     except Exception as e:
         logger.warning(f"[heatmap] fetch_sector_changes failed: {e}")
     return sector_chg

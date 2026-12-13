@@ -29,13 +29,23 @@ def get_tier(win_rate: float) -> str:
     return "reverse"
 
 
+async def scored_ids(db) -> set[str]:
+    """推薦已經過了驗證期、真的有對錯結果的分析師。其他人的勝率只是預設值，不能顯示。"""
+    from ..models.models import AnalystCall
+    return set((await db.execute(select(AnalystCall.analyst_id).where(AnalystCall.was_correct.isnot(None)).distinct())).scalars())
+
+
+def record_text(a: dict) -> str:
+    return f"勝率：{a['win_rate']*100:.0f}%" if a["scored"] else "還沒有可驗證的成績"
+
+
 def get_tier_label(win_rate: float) -> str:
     tier = get_tier(win_rate)
     return RELIABILITY_TIERS[tier][1]
 
 
 async def init_default_analysts():
-    """清除舊測試資料；沙盒期把現有分析師統一升為 tier=A, win_rate=0.70"""
+    """清除舊測試資料"""
     from ..models.database import AsyncSessionLocal
     from ..models.models import Analyst, AnalystCall
     from sqlalchemy import update, delete, or_
@@ -64,18 +74,6 @@ async def init_default_analysts():
         await db.commit()
         logger.info("[analyst_tracker] cleaned up mock analyst data")
 
-        # 確保新加入的分析師（win_rate=0 且無 calls 記錄）有合理初始值
-        r = await db.execute(
-            select(Analyst).where(Analyst.win_rate == 0.0)
-        )
-        zero_rate = r.scalars().all()
-        if zero_rate:
-            for a in zero_rate:
-                a.win_rate = 0.70
-                if a.tier not in ("S", "A"):
-                    a.tier = "A"
-            await db.commit()
-            logger.info("[analyst_tracker] set initial win_rate=0.70 for {} new analysts", len(zero_rate))
 
     # 補回 YouTube 真實頻道名稱
     try:
@@ -99,6 +97,7 @@ async def get_all_analysts(active_only: bool = True) -> list[dict]:
         q = q.order_by(desc(Analyst.reliability_score))
         r = await db.execute(q)
         analysts = r.scalars().all()
+        scored = await scored_ids(db)
 
     return [
         {
@@ -112,7 +111,8 @@ async def get_all_analysts(active_only: bool = True) -> list[dict]:
             "avg_return":       a.avg_return,
             "reliability_score": a.reliability_score,
             "tier":             get_tier(a.win_rate),
-            "tier_label":       get_tier_label(a.win_rate),
+            "scored":           a.analyst_id in scored,
+            "tier_label":       get_tier_label(a.win_rate) if a.analyst_id in scored else "新追蹤",
         }
         for a in analysts
     ]
@@ -159,6 +159,7 @@ async def get_analyst_stats(analyst_id: str) -> dict | None:
             .limit(10)
         )
         recent_calls = r2.scalars().all()
+        scored = a.analyst_id in await scored_ids(db)
 
     return {
         "analyst_id":       a.analyst_id,
@@ -168,7 +169,8 @@ async def get_analyst_stats(analyst_id: str) -> dict | None:
         "win_rate":         a.win_rate,
         "avg_return":       a.avg_return,
         "reliability_score": a.reliability_score,
-        "tier_label":       get_tier_label(a.win_rate),
+        "scored":           scored,
+        "tier_label":       get_tier_label(a.win_rate) if scored else "新追蹤",
         "recent_calls":     [
             {
                 "date":       c.date,
@@ -191,7 +193,7 @@ def format_analyst_list(analysts: list[dict]) -> str:
     for a in analysts:
         lines.append(
             f"{a['tier_label']}  {a['name']}\n"
-            f"   專長：{a['specialty']}  勝率：{a['win_rate']*100:.0f}%  "
+            f"   專長：{a['specialty']}  {record_text(a)}  "
             f"推薦：{a['total_calls']}次"
         )
     return "\n".join(lines)
@@ -203,9 +205,7 @@ def format_analyst_stats(stats: dict) -> str:
         f"{stats['tier_label']}",
         "─" * 18,
         f"總推薦次數：{stats['total_calls']}",
-        f"勝率：{stats['win_rate']*100:.1f}%",
-        f"平均報酬：{stats['avg_return']*100:+.1f}%",
-        f"可信度：{stats['reliability_score']:.0f}/100",
+        *([f"勝率：{stats['win_rate']*100:.1f}%", f"平均報酬：{stats['avg_return']*100:+.1f}%", f"可信度：{stats['reliability_score']:.0f}/100"] if stats["scored"] else [record_text(stats)]),
         f"專長：{stats['specialty']}",
         "",
         "最近推薦：",

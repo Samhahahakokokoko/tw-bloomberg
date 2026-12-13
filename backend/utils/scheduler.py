@@ -128,10 +128,10 @@ def start_scheduler() -> AsyncIOScheduler:
         id="watchlist_trigger", replace_existing=True,
     )
 
-    # 市場掃描器 — 盤中 10:00、12:00、14:00 各推播一次
+    # 市場掃描器 — 收盤後 16:20 推播一次
     scheduler.add_job(
         _run_market_scan,
-        CronTrigger(day_of_week="mon-fri", hour="10,12,14", minute=0, timezone="Asia/Taipei"),
+        CronTrigger(day_of_week="mon-fri", hour=16, minute=20, timezone="Asia/Taipei"),
         id="market_scan", replace_existing=True,
     )
 
@@ -398,18 +398,13 @@ def start_scheduler() -> AsyncIOScheduler:
     )
     scheduler.add_job(
         _run_event_alert_scan,
-        CronTrigger(day_of_week="mon-fri", hour="9-13", minute="*/30", timezone="Asia/Taipei"),
+        CronTrigger(day_of_week="mon-fri", hour="15-18", minute=20, timezone="Asia/Taipei"),      # 收盤資料公布後
         id="event_alert_scan", replace_existing=True,
     )
     scheduler.add_job(
         _push_watchlist_daily,
         CronTrigger(day_of_week="mon-fri", hour=19, minute=0, timezone="Asia/Taipei"),
         id="watchlist_daily", replace_existing=True,
-    )
-    scheduler.add_job(
-        _run_breadth_check,
-        CronTrigger(day_of_week="mon-fri", hour="9-13", minute="*/15", timezone="Asia/Taipei"),
-        id="market_breadth", replace_existing=True,
     )
 
     # ── Analyst Intelligence System 排程 ─────────────────────────────────
@@ -813,7 +808,7 @@ def _apply_line_quota_safe_mode(scheduler: AsyncIOScheduler) -> None:
 
     # 永遠保留（基礎設施）：news_scraper, db_backup, system_health_check,
     #   ailearn_check, market_anomaly, dividend_refresh, stop_loss_scanner,
-    #   alert_checker, watchlist_trigger, event_alert_scan, market_breadth,
+    #   alert_checker, watchlist_trigger, event_alert_scan,
     #   rec_backfill, perf_snapshot, feature_weight_adjust, weight_adjust,
     #   monthly_tier_update, self_learning_weights, dna_weekly_update,
     #   post_market_breadth, pipeline_*, agent_a_*, agent_b_*,
@@ -1741,14 +1736,6 @@ async def _push_sector_strength():
         logger.error(f"Sector strength push failed: {e}")
 
 
-async def _run_breadth_check():
-    try:
-        from ..services.market_breadth import run_breadth_check
-        await run_breadth_check()
-    except Exception as e:
-        logger.error(f"Market breadth check failed: {e}")
-
-
 async def _run_meta_alpha_weekly():
     """週五 18:30 — Meta Alpha 週排名 + 推送報告"""
     try:
@@ -2315,7 +2302,7 @@ async def _push_daily_trade_plan():
 
 
 async def _run_market_scan() -> None:
-    """盤中市場掃描 — 每天 10:00、12:00、14:00"""
+    """收盤市場掃描 — 每天 16:20"""
     try:
         from ..services.market_scan_service import push_scan_to_subscribers
         await push_scan_to_subscribers()
@@ -2738,7 +2725,7 @@ _NOTIFY_JOB_SPECS: dict[str, tuple] = {
     "macro_weekly":             (_push_macro_weekly,           {"day_of_week": "mon",     "hour": 8,  "minute": 5}),
     "investor_meetings_weekly": (_push_investor_meetings,      {"day_of_week": "mon",     "hour": 8,  "minute": 10}),
     "morning_picks":            (_push_morning_picks,          {"day_of_week": "mon-fri", "hour": 8,  "minute": 30}),
-    "market_scan":              (_run_market_scan,             {"day_of_week": "mon-fri", "hour": "10,12,14", "minute": 0}),
+    "market_scan":              (_run_market_scan,             {"day_of_week": "mon-fri", "hour": 16, "minute": 20}),
     "black_swan_alert":         (_run_black_swan_alert,        {"day_of_week": "mon-fri", "hour": "8,10,13",  "minute": 30}),
     "vix_alert":                (_run_vix_alert,               {"day_of_week": "mon-fri", "hour": "9-15", "minute": 0}),
     "midday_push_1030":         (_run_midday_push,             {"day_of_week": "mon-fri", "hour": 10, "minute": 30}),

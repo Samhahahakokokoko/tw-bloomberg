@@ -195,8 +195,7 @@ async def generate_monthly_report() -> str:
             wr  = s["win_rate"] * 100
             ret = s["avg_return"] * 100
             lines.append(
-                f"  {s['name']}：勝率{wr:.0f}%  平均{ret:+.1f}%"
-                + ("  不追高✅" if s.get("quality_score", 0.5) > 0.65 else "")
+                f"  {s['name']}：" + (f"勝率{wr:.0f}%  平均{ret:+.1f}%" + ("  不追高✅" if s.get("quality_score", 0.5) > 0.65 else "") if s["scored"] else "還沒有可驗證的成績")
             )
             if tier == "C":
                 lines.append("  → 該分析師歷史勝率偏低，建議反向操作")

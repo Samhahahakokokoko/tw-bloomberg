@@ -159,7 +159,7 @@ async def analyze_stock_for_line(stock_code: str) -> str:
 
     name  = q.get("name", stock_code)
     price = q.get("price", 0)
-    chg   = q.get("change_pct", 0)
+    chg   = q.get("change_pct")
 
     # 技術指標
     trend_desc = "未知"
@@ -233,10 +233,10 @@ async def analyze_stock_for_line(stock_code: str) -> str:
         stock_code, name, price, chg, trend_desc, chip_desc, tech_desc, score_desc
     )
 
-    sign = "▲" if chg >= 0 else "▼"
+    from .twse_service import pct_text
     return (
         f"[{stock_code} {name}]\n"
-        f"現價：{price}  {sign}{abs(chg):.2f}%\n"
+        f"現價：{price}  {pct_text(chg, 2)}\n"
         f"\n📈 趨勢\n{trend_desc}\n"
         f"\n🏛 籌碼\n{chip_desc}\n"
         f"\n📐 技術\n{tech_desc}\n"
@@ -371,7 +371,7 @@ async def _ai_stock_advice(code, name, price, chg, trend, chip, tech, score) -> 
             messages=[{
                 "role": "user",
                 "content": (
-                    f"{code} {name} 現價{price} 漲跌{chg:+.1f}%\n"
+                    f"{code} {name} 現價{price} 漲跌{'不明' if chg is None else format(chg, '+.1f') + '%'}\n"
                     f"趨勢：{trend}\n籌碼：{chip}\n技術：{tech}\n{score}\n\n"
                     "請用30字內繁體中文給出具體操作建議（含進場條件或停損參考）。"
                 ),

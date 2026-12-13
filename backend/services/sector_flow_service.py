@@ -46,7 +46,7 @@ async def _calc_sector_flow() -> dict:
         quotes = await asyncio.gather(*tasks, return_exceptions=True)
         quotes = [q for q in quotes if isinstance(q, dict) and q]
 
-        changes = [float(q.get("change_pct") or q.get("change_percent") or 0) for q in quotes]
+        changes = [float(q["change_pct"]) for q in quotes if q.get("change_pct") is not None]
         volumes = [float(q.get("volume") or q.get("trade_volume") or 0) for q in quotes]
 
         avg_chg  = sum(changes) / len(changes) if changes else 0.0

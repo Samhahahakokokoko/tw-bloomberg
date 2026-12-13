@@ -79,7 +79,7 @@ async def generate_weekly_picks(top_n: int = 5) -> dict:
                 "code":        c["code"],
                 "name":        c["name"] or quote.get("name", c["code"]),
                 "price":       price,
-                "change_pct":  quote.get("change_pct", 0),
+                "change_pct":  quote.get("change_pct"),
                 "foreign_net": c["foreign_net"],
                 "trust_net":   c["trust_net"],
                 "total_net":   c["total_net"],
@@ -116,11 +116,11 @@ async def push_weekly_picks():
 
     week = datetime.now().strftime("%Y/%m/%d")
     lines = [f"🎯 每週選股  {week}", "─" * 22]
+    from .twse_service import pct_text
     for p in picks:
-        sign = "▲" if p["change_pct"] >= 0 else "▼"
         lines.append(
             f"\n{p['code']} {p['name']}\n"
-            f"  現價 {p['price']}  {sign}{abs(p['change_pct']):.2f}%\n"
+            f"  現價 {p['price']}  {pct_text(p['change_pct'], 2)}\n"
             f"  外資淨買 {p['foreign_net']:+,} 張"
         )
 

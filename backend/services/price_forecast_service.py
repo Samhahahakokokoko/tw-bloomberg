@@ -1,4 +1,4 @@
-"""Price Forecast Service — AI 技術型態預測（未來 5 日）"""
+"""Price Forecast Service — 技術型態與指標"""
 from __future__ import annotations
 
 import time
@@ -12,16 +12,16 @@ _TTL = 1800  # 30 min
 
 # Pattern definitions
 PATTERNS = {
-    "雙底":    {"dir": "多", "reliability": 0.72, "duration": 5},
-    "頭肩底":  {"dir": "多", "reliability": 0.74, "duration": 7},
-    "黃金交叉":{"dir": "多", "reliability": 0.68, "duration": 3},
-    "突破壓力":{"dir": "多", "reliability": 0.65, "duration": 3},
-    "雙頂":    {"dir": "空", "reliability": 0.70, "duration": 5},
-    "頭肩頂":  {"dir": "空", "reliability": 0.73, "duration": 6},
-    "死亡交叉":{"dir": "空", "reliability": 0.67, "duration": 3},
-    "跌破支撐":{"dir": "空", "reliability": 0.64, "duration": 3},
-    "三角整理":{"dir": "盤", "reliability": 0.60, "duration": 4},
-    "箱型整理":{"dir": "盤", "reliability": 0.62, "duration": 3},
+    "雙底":    "多",
+    "頭肩底":  "多",
+    "黃金交叉":"多",
+    "突破壓力":"多",
+    "雙頂":    "空",
+    "頭肩頂":  "空",
+    "死亡交叉":"空",
+    "跌破支撐":"空",
+    "三角整理":"盤",
+    "箱型整理":"盤",
 }
 
 
@@ -52,22 +52,18 @@ async def _build_forecast(code: str) -> dict:
     # Technical indicators
     indicators = _calc_indicators(hist)
     # Detect patterns
-    pattern, confidence = _detect_pattern(hist, indicators)
-    # Generate 5-day forecast
-    forecast  = _gen_forecast(price, pattern, indicators, confidence)
+    pattern = _detect_pattern(hist, indicators)
     # Risk factors
     risks = _identify_risks(indicators, pattern)
     # Overall verdict
-    verdict = _gen_verdict(code, price, pattern, confidence, forecast, risks)
+    verdict = _gen_verdict(pattern, risks)
 
     return {
         "code":        code,
         "name":        quote.get("name", code),
         "price":       price,
         "pattern":     pattern,
-        "confidence":  confidence,
         "indicators":  indicators,
-        "forecast":    forecast,
         "risks":       risks,
         "verdict":     verdict,
         "updated_at":  time.strftime("%Y-%m-%d %H:%M"),
@@ -143,9 +139,9 @@ def _calc_indicators(hist: list) -> dict:
     }
 
 
-def _detect_pattern(hist: list, ind: dict) -> tuple:
+def _detect_pattern(hist: list, ind: dict) -> str:
     if not ind or len(hist) < 20:
-        return "無明顯型態", 0.50
+        return "無明顯型態"
 
     closes = [b["close"] for b in hist]
     price  = closes[-1]
@@ -157,68 +153,37 @@ def _detect_pattern(hist: list, ind: dict) -> tuple:
     # Golden/death cross
     if ma5 and ma20:
         if ma5 > ma20 and (len(closes) > 6 and closes[-6] < ma20):
-            return "黃金交叉", 0.68
+            return "黃金交叉"
         if ma5 < ma20 and (len(closes) > 6 and closes[-6] > ma20):
-            return "死亡交叉", 0.67
+            return "死亡交叉"
 
     # Double bottom: last 20 bars have 2 lows near same level
     lows = [b["low"] for b in hist[-20:]]
     mn   = min(lows)
     low_hits = sum(1 for lo in lows if lo <= mn * 1.02)
     if low_hits >= 2 and rsi < 40 and price > mn * 1.03:
-        return "雙底", 0.72
+        return "雙底"
 
     # Double top
     highs = [b["high"] for b in hist[-20:]]
     mx    = max(highs)
     high_hits = sum(1 for hi in highs if hi >= mx * 0.98)
     if high_hits >= 2 and rsi > 65 and price < mx * 0.97:
-        return "雙頂", 0.70
+        return "雙頂"
 
     # Breakout / breakdown
     bb_up = ind.get("bb_upper", 0); bb_lo = ind.get("bb_lower", 0)
     if price > bb_up:
-        return "突破壓力", 0.65
+        return "突破壓力"
     if price < bb_lo:
-        return "跌破支撐", 0.64
+        return "跌破支撐"
 
     # Range bound
     rng = (max(closes[-15:]) - min(closes[-15:])) / price
     if rng < 0.05:
-        return "箱型整理", 0.62
+        return "箱型整理"
 
-    return "趨勢持續", 0.55
-
-
-def _gen_forecast(price: float, pattern: str, ind: dict, confidence: float) -> list:
-    meta = PATTERNS.get(pattern, {"dir": "盤", "reliability": 0.55, "duration": 3})
-    direction = meta["dir"]
-
-    daily_moves = []
-    for day in range(1, 6):
-        if direction == "多":
-            base_chg = round(0.3 + day * 0.15, 2)
-            noise    = round((day - 3) * 0.05, 2)
-        elif direction == "空":
-            base_chg = round(-0.3 - day * 0.15, 2)
-            noise    = round((3 - day) * 0.05, 2)
-        else:
-            base_chg = round((day % 2 - 0.5) * 0.2, 2)
-            noise    = 0.0
-
-        chg    = base_chg + noise
-        lo     = round(price * (1 + (chg - 0.5) / 100), 1)
-        hi     = round(price * (1 + (chg + 0.5) / 100), 1)
-        center = round(price * (1 + chg / 100), 1)
-        daily_moves.append({
-            "day":    f"D+{day}",
-            "center": center,
-            "low":    min(lo, hi),
-            "high":   max(lo, hi),
-            "chg":    round(chg, 2),
-        })
-
-    return daily_moves
+    return "趨勢持續"
 
 
 def _identify_risks(ind: dict, pattern: str) -> list:
@@ -233,28 +198,16 @@ def _identify_risks(ind: dict, pattern: str) -> list:
     if vr < 0.5:    risks.append("成交量萎縮，走勢確認度不足")
     if vr > 3.0:    risks.append("爆量，需確認是否主力出貨")
     if price >= h52w * 0.98:
-        risks.append("接近52週高點，壓力較大")
-    if "空" in pattern:
+        risks.append("接近近 60 日高點，壓力較大")
+    if PATTERNS.get(pattern) == "空":
         risks.append(f"偵測到 {pattern} 型態，賣壓風險較高")
 
     return risks or ["無特別重大技術風險"]
 
 
-def _gen_verdict(code, price, pattern, confidence, forecast, risks) -> str:
-    meta  = PATTERNS.get(pattern, {"dir": "盤"})
-    dir_  = meta["dir"]
-    conf_pct = int(confidence * 100)
-    target_5d = forecast[-1]["center"] if forecast else price
-    chg_5d = round((target_5d / price - 1) * 100, 1)
-
-    if dir_ == "多":
-        outlook = f"技術面偏多（{pattern}），5日目標 {target_5d:,.1f}（{chg_5d:+.1f}%）"
-    elif dir_ == "空":
-        outlook = f"技術面偏空（{pattern}），5日目標 {target_5d:,.1f}（{chg_5d:+.1f}%）"
-    else:
-        outlook = f"技術面盤整（{pattern}），5日目標 {target_5d:,.1f}（{chg_5d:+.1f}%）"
-
-    return f"{outlook}；信心分數 {conf_pct}%；{risks[0] if risks else '無重大風險'}"
+def _gen_verdict(pattern, risks) -> str:
+    side = {"多": "偏多", "空": "偏空"}.get(PATTERNS.get(pattern, "盤"), "盤整")
+    return f"技術面{side}（{pattern}）；{risks[0]}"
 
 
 def format_forecast_report(data: dict) -> str:
@@ -264,31 +217,18 @@ def format_forecast_report(data: dict) -> str:
         return "❌ 無法生成預測"
 
     code    = data["code"]; name = data["name"]; price = data["price"]
-    pattern = data["pattern"]; conf = data["confidence"]
-    fc      = data["forecast"]; risks = data["risks"]
+    pattern = data["pattern"]
+    risks   = data["risks"]
     ind     = data["indicators"]; verdict = data["verdict"]
     ts      = data["updated_at"]
 
-    conf_bar_n = int(conf * 10)
-    conf_bar   = "█" * conf_bar_n + "░" * (10 - conf_bar_n)
-
     lines = [
-        f"🔮 AI 技術型態預測  [{code}] {name}",
+        f"📐 技術型態  [{code}] {name}",
         "─" * 32, "",
         f"現價：{price:,.1f} 元",
         "",
         f"📐 偵測型態：{pattern}",
-        f"信心分數：{int(conf * 100)}%  [{conf_bar}]",
-        "",
-        "📅 未來 5 日價格區間預測",
     ]
-    for f in fc:
-        icon = "▲" if f["chg"] > 0 else ("▼" if f["chg"] < 0 else "─")
-        lines.append(
-            f"  {f['day']}  {f['low']:>8,.1f} — {f['high']:>8,.1f}"
-            f"  中心 {f['center']:>8,.1f}  {icon}{abs(f['chg']):.1f}%"
-        )
-
     lines += [""]
     if ind:
         lines += [
@@ -307,10 +247,10 @@ def format_forecast_report(data: dict) -> str:
     lines += [
         "",
         "─" * 28,
-        "🤖 AI 研判",
+        "整理",
         verdict,
         "",
         f"更新：{ts}",
-        "⚠️ 預測為統計模型，非投資建議，實際操作請自行判斷",
+        "⚠️ 依歷史價格計算，不是預測，也不是投資建議",
     ]
     return "\n".join(lines)

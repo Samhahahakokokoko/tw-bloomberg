@@ -1,8 +1,10 @@
-"""Market Scan Service — 全市場掃描（漲幅/爆量/外資買超前10）"""
+"""Market Scan Service — 全市場掃描（漲幅/成交量前10）"""
 from __future__ import annotations
 
 import time
 from loguru import logger
+
+from ..utils.source_policy import no_data
 import asyncio
 
 _cache: dict | None = None
@@ -39,7 +41,7 @@ async def _do_scan() -> dict:
         all_raw = []
 
     if not all_raw:
-        return {"gainers": [], "volume": [], "foreign": [], "ts": time.strftime("%H:%M")}
+        no_data("全市場掃描")
 
     def sf(v):
         try: return float(str(v).replace(",", ""))
@@ -48,13 +50,13 @@ async def _do_scan() -> dict:
         try: return int(str(v).replace(",", ""))
         except (ValueError, TypeError): return 0
 
+    from .report_screener import _iso_day
+    from .twse_service import _change
+    day = max((_iso_day(s.get("Date")) for s in all_raw), default="")
+    all_raw = [s for s in all_raw if _iso_day(s.get("Date")) == day]      # 只排同一天
+
     def calc_chg_pct(item):
-        close  = sf(item.get("ClosingPrice") or item.get("Close") or 0)
-        change = sf(item.get("Change") or item.get("變動價格") or 0)
-        if close > 0 and change != 0:
-            prev = close - change
-            return change / prev * 100 if prev > 0 else 0.0
-        return sf(item.get("change_pct") or 0)
+        return _change(item.get("ClosingPrice") or item.get("Close"), item.get("Change")).get("change_pct")
 
     stocks_with_data = []
     for s in all_raw:
@@ -67,64 +69,27 @@ async def _do_scan() -> dict:
         volume  = si(s.get("TradeVolume") or s.get("TradingShares") or s.get("volume") or 0)
         chg_pct = calc_chg_pct(s)
 
-        if price <= 0:
+        if price <= 0 or chg_pct is None:
             continue
 
         stocks_with_data.append({
             "code":     code,
             "name":     name,
             "chg_pct":  chg_pct,
-            "volume":   volume // 1000 if volume > 1000 else volume,
+            "volume":   volume // 1000,
             "price":    price,
         })
 
     gainers = sorted(stocks_with_data, key=lambda x: x["chg_pct"], reverse=True)[:10]
     by_vol  = sorted(stocks_with_data, key=lambda x: x["volume"], reverse=True)[:10]
 
-    # 外資買超：從籌碼面 or 法人資料取
-    foreign = await _get_foreign_top10()
 
     return {
         "gainers": gainers,
         "volume":  by_vol,
-        "foreign": foreign,
+        "date":    day,
         "ts":      time.strftime("%H:%M"),
     }
-
-
-async def _get_foreign_top10() -> list[dict]:
-    """取得外資買超前10名（TWSE TWT38U）"""
-    try:
-        import httpx
-        url = "https://www.twse.com.tw/fund/TWT38U"
-        params = {"response": "json", "date": "", "selectType": "ALLBUT0999"}
-        headers = {"User-Agent": "Mozilla/5.0"}
-        async with httpx.AsyncClient(timeout=15, headers=headers, follow_redirects=True) as c:
-            r = await c.get(url, params=params)
-            js = r.json()
-
-        data = js.get("data", [])
-        results = []
-        for row in data:
-            if len(row) < 6:
-                continue
-            code = str(row[1]).strip()
-            name = str(row[2]).strip()
-            if not code or len(code) != 4 or not code.isdigit():
-                continue
-            try:
-                net_shares = int(str(row[5]).replace(",", "").replace("+", ""))
-                net = net_shares // 1000  # 股 → 張
-                if net > 0:
-                    results.append({"code": code, "name": name, "net": net})
-            except Exception as e:
-                continue
-
-        results.sort(key=lambda x: x["net"], reverse=True)
-        return results[:10]
-    except Exception as e:
-        logger.warning(f"[scan] foreign top10 fallback: {e}")
-        return []
 
 
 def _parse_int(v) -> int:
@@ -133,24 +98,17 @@ def _parse_int(v) -> int:
 
 
 def format_scan_report(data: dict) -> str:
-    ts = data.get("ts", "")
-    lines = [f"🔍 市場掃描 {ts}", "─" * 30]
+    lines = [f"🔍 市場掃描（{data.get('date') or '日期不明'} 收盤）", "─" * 30]
 
-    lines += ["", "🚀 今日漲幅前10名"]
+    lines += ["", "🚀 漲幅前10名"]
     for i, s in enumerate(data.get("gainers", []), 1):
         lines.append(f"  {i:2}. {s['code']} {s['name'][:5]:<5}  {s['chg_pct']:+.2f}%  ${s['price']:,.0f}")
 
-    lines += ["", "💥 今日爆量前10名"]
+    lines += ["", "💥 成交量前10名"]
     for i, s in enumerate(data.get("volume", []), 1):
-        vol_k = s["volume"] // 1000
-        lines.append(f"  {i:2}. {s['code']} {s['name'][:5]:<5}  {vol_k:,}張  {s['chg_pct']:+.1f}%")
+        lines.append(f"  {i:2}. {s['code']} {s['name'][:5]:<5}  {s['volume']:,}張  {s['chg_pct']:+.1f}%")
 
-    lines += ["", "🏦 外資買超前10名"]
-    if data.get("foreign"):
-        for i, s in enumerate(data.get("foreign", []), 1):
-            lines.append(f"  {i:2}. {s['code']} {s['name'][:5]:<5}  +{s['net']:,}張")
-    else:
-        lines.append("  (今日尚無外資資料)")
+    lines += ["", "🏦 外資買超：目前沒有可用的資料來源"]
 
     return "\n".join(lines)
 
@@ -175,6 +133,9 @@ async def push_scan_to_subscribers() -> None:
     """推播給訂閱用戶"""
     try:
         data = await run_market_scan()
+        from .report_screener import is_today
+        if not is_today(data["date"]):      # 還沒有今天的收盤就不推
+            return
         text = format_scan_report(data)
 
         from ..models.database import AsyncSessionLocal

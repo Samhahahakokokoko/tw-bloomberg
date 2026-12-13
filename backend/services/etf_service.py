@@ -142,8 +142,8 @@ async def get_etf_analysis(code: str) -> dict:
         "category": meta["category"],
         "fee":      meta["fee"],
         "price":    price,
-        "change":   quote.get("change", 0),
-        "change_pct": quote.get("change_pct", 0),
+        "change":   quote.get("change"),
+        "change_pct": quote.get("change_pct"),
         "ret_1m":   ret_1m,
         "ret_1y":   ret_1y,
         "yield_est": _ETF_YIELD.get(code),
@@ -208,8 +208,8 @@ def _fmt_pct(v: float | None) -> str:
 def format_etf_analysis(d: dict, dca_amount: int = 3000) -> str:
     """格式化單檔 ETF 分析訊息"""
     price    = d["price"]
+    from .twse_service import pct_text
     chg      = d["change_pct"]
-    sign     = "+" if chg >= 0 else ""
     holdings = d["holdings"][:5]
     hold_str = " ／ ".join(f"{n} {w:.0f}%" for n, w in holdings)
 
@@ -228,7 +228,7 @@ def format_etf_analysis(d: dict, dca_amount: int = 3000) -> str:
         f"📊 {d['code']} {d['name']}\n"
         f"{d['category']} ｜ 費用率 {d['fee']:.2f}%\n"
         f"{'─'*18}\n"
-        f"現價：{price:.1f}元 漲跌：{sign}{chg:.1f}%\n"
+        f"現價：{price:.1f}元 漲跌：{pct_text(chg)}\n"
         f"近1月：{_fmt_pct(d['ret_1m'])}　近1年：{_fmt_pct(d['ret_1y'])}\n"
         f"殖利率：{yield_str}（估）\n"
         f"\n前5大持股：\n{hold_str}"

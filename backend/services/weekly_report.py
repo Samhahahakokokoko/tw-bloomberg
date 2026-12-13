@@ -77,7 +77,7 @@ async def generate_enhanced_weekly_report(uid: str = "") -> str:
     week_str = now.strftime("W/E %m/%d")
     lines = [f"📋 週報  {week_str}", "─" * 24]
 
-    # 1. 自選股週漲跌排行
+    # 1. 自選股最近一日漲跌
     try:
         from ..models.database import AsyncSessionLocal
         from ..models.models import Watchlist
@@ -98,14 +98,14 @@ async def generate_enhanced_weekly_report(uid: str = "") -> str:
             async def _safe_q(code):
                 try:
                     q = await fetch_realtime_quote(code)
-                    return code, float(q.get("change_pct", 0) or 0), q.get("name", code) or code
+                    return code, q.get("change_pct"), q.get("name", code) or code
                 except Exception as e:
-                    return code, 0.0, code
+                    return code, None, code
 
             codes = list({i.stock_code for i in items})[:20]
             results = await _asyncio.gather(*[_safe_q(c) for c in codes])
-            results_sorted = sorted(results, key=lambda x: x[1], reverse=True)
-            lines.append("👁️ 自選股週漲跌排行")
+            results_sorted = sorted((r for r in results if r[1] is not None), key=lambda x: x[1], reverse=True)
+            lines.append("👁️ 自選股最近一日漲跌")
             for code, chg, name in results_sorted[:5]:
                 icon = "▲" if chg >= 0 else "▼"
                 lines.append(f"  {icon} {name} {chg:+.1f}%")
@@ -128,7 +128,9 @@ async def generate_enhanced_weekly_report(uid: str = "") -> str:
         }
         for code, data in list(prices.items())[:3000]:
             sector = str(data.get("sector", "") or "")
-            chg = float(data.get("change_pct", 0) or 0)
+            if "change_pct" not in data:
+                continue
+            chg = float(data["change_pct"])
             for sname, kws in SECTOR_KW.items():
                 if any(kw in sector for kw in kws):
                     sector_changes.setdefault(sname, []).append(chg)

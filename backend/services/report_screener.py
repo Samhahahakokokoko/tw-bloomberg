@@ -389,6 +389,12 @@ _POOL_RAW: list[dict] = [
 ]
 
 # 只有代號、名稱、族群；價格、籌碼、基本面一律來自公開資料，沒有就是沒有
+def is_today(day: str) -> bool:
+    """資料日是不是台北的今天。警報只能用今天的資料。"""
+    from .daily_judgement import now_tpe
+    return day == now_tpe().date().isoformat()
+
+
 def _iso_day(d) -> str:
     """'1151211' 或 '20261211' → '2026-12-11'"""
     d = str(d or "")
@@ -451,7 +457,7 @@ async def _fetch_rt_cache() -> dict:
     [FIX-1] 從 TWSE OpenAPI 批次抓取所有上市股票的今日收盤/量/法人。
     結果快取 5 分鐘，避免重複呼叫。
     """
-    from .twse_service import _change
+    from .twse_service import _change, lots
     now = datetime.now()
     ts  = _rt_cache.get("ts")
     if ts and (now - ts).total_seconds() < _RT_TTL_SECONDS:
@@ -484,8 +490,6 @@ async def _fetch_rt_cache() -> dict:
                                 return default
 
                         close  = _sf(item.get("ClosingPrice"))
-                        vol_str = str(item.get("TradeVolume", "") or "").replace(",", "")
-                        vol    = int(vol_str) if vol_str and vol_str.lstrip("-").isdigit() else 0
 
                         if close <= 0:
                             continue   # 無成交收盤，跳過
@@ -494,7 +498,7 @@ async def _fetch_rt_cache() -> dict:
                         prices[code] = {
                             "close":      close,
                             **_change(item.get("ClosingPrice"), item.get("Change")),
-                            "volume":     vol // 1000,   # 股 → 張（整數）
+                            **lots(item.get("TradeVolume")),   # 股 → 張（整數）
                             "name":       str(item.get("Name", "") or ""),
                             "date":       _iso_day(item.get("Date")),
                         }
@@ -588,14 +592,12 @@ async def _fetch_rt_cache() -> dict:
                         continue
                     try:
                         close  = _sf_tpex(item.get("Close"))
-                        vol_s  = str(item.get("TradingShares", "") or "").replace(",", "")
-                        vol    = int(vol_s) if vol_s.isdigit() else 0
                         if close <= 0:
                             continue
                         entry = {
                             "close":      close,
                             **_change(item.get("Close"), item.get("Change")),
-                            "volume":     vol // 1000,   # 股 → 張
+                            **lots(item.get("TradingShares")),   # 股 → 張
                             "name":       str(item.get("CompanyName", "") or ""),
                             "date":       _iso_day(item.get("Date")),
                         }

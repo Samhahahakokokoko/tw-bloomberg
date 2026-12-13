@@ -111,7 +111,7 @@ async def _get_industry_quotes(stocks: list[str]) -> list[dict]:
             q = await fetch_realtime_quote(code)
             if q:
                 return {"code": code, "name": q.get("name", code),
-                        "chg": float(q.get("change_pct") or 0)}
+                        "chg": q.get("change_pct")}
         except Exception as e:
             pass
         return None
@@ -122,7 +122,8 @@ async def _get_industry_quotes(stocks: list[str]) -> list[dict]:
 def _analyze_news(industry: str, news: list[dict], quotes: list[dict]) -> str:
     if not news and not quotes:
         return f"{industry} 產業今日新聞偏少，維持觀察。"
-    avg_chg = sum(q.get("chg", 0) for q in quotes) / len(quotes) if quotes else 0
+    known = [q["chg"] for q in quotes if q["chg"] is not None]
+    avg_chg = sum(known) / len(known) if known else 0
     pos = sum(1 for n in news if any(w in n.get("title","")
               for w in ["漲","增","成長","突破","強","擴","訂單"]))
     neg = sum(1 for n in news if any(w in n.get("title","")
@@ -133,7 +134,7 @@ def _analyze_news(industry: str, news: list[dict], quotes: list[dict]) -> str:
         sentiment = "產業新聞偏負面或股價走弱，留意下行風險"
     else:
         sentiment = "新聞情緒中性，產業進入整理期"
-    return f"{industry}：{sentiment}。平均漲幅 {avg_chg:+.1f}%，共 {len(news)} 則新聞。"
+    return f"{industry}：{sentiment}。{f'平均漲幅 {avg_chg:+.1f}%，' if known else ''}共 {len(news)} 則新聞。"
 
 
 def format_industry_news(data: dict) -> str:
@@ -144,11 +145,10 @@ def format_industry_news(data: dict) -> str:
 
     lines = [f"📰 產業新聞  {industry}", "─" * 32, ""]
     if quotes:
-        lines.append("📈 代表股今日表現")
+        from .twse_service import pct_text
+        lines.append("📈 代表股最近收盤表現")
         for q in quotes:
-            chg = q.get("chg", 0)
-            icon = "▲" if chg > 0 else ("▼" if chg < 0 else "─")
-            lines.append(f"  [{q['code']}] {q['name']:<6} {icon}{chg:>+5.1f}%")
+            lines.append(f"  [{q['code']}] {q['name']:<6} {pct_text(q['chg'])}")
         lines.append("")
 
     lines.append("📰 相關新聞")

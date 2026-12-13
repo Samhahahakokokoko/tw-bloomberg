@@ -411,7 +411,7 @@ async def get_analyst_accuracy_by_id(analyst_id: str) -> dict:
     total  = len(calls)
     scored = [c for c in calls if c.was_correct is not None]
     wins   = sum(1 for c in scored if c.was_correct)
-    win_rate = wins / len(scored) * 100 if scored else a.win_rate * 100
+    win_rate = wins / len(scored) * 100 if scored else 0
 
     recent = calls[:10]
     recent_data = []
@@ -432,7 +432,7 @@ async def get_analyst_accuracy_by_id(analyst_id: str) -> dict:
         "scored":     len(scored),
         "wins":       wins,
         "win_rate":   round(win_rate, 1),
-        "tier_label": _tier_label(win_rate / 100),
+        "tier_label": _tier_label(win_rate / 100) if scored else "還沒有可驗證的成績",
         "recent":     recent_data,
         "channel_url": a.channel_url,
     }
@@ -460,7 +460,7 @@ def format_accuracy_report(data: dict) -> str:
         "─" * 32, "",
         f"評級：{tier}",
         f"總紀錄：{total} 筆  已驗證：{data['scored']} 筆",
-        f"勝率：{win_rate:.1f}%  （達標：65%以上為高可信）",
+        *([f"勝率：{win_rate:.1f}%  （達標：65%以上為高可信）"] if data["scored"] else []),
         "",
         "📋 最近 10 筆",
     ]

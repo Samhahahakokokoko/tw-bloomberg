@@ -1,7 +1,7 @@
 """大盤異常警報服務"""
 import httpx
 from loguru import logger
-from .twse_service import fetch_market_overview
+from .twse_service import fetch_trigger_quote
 
 THRESHOLDS = {
     "circuit_breaker": -7.0,
@@ -19,12 +19,12 @@ async def check_market_anomaly() -> dict:
     - 漲幅 > +3%: 急漲警報
     """
     try:
-        overview = await fetch_market_overview()
-        if not overview:
+        overview = await fetch_trigger_quote("^TWII")      # 今天的盤中指數（約延遲 20 分鐘）；證交所開放資料盤中還是前一天的
+        if not overview or overview.get("change_pct") is None:
             return {"has_anomaly": False, "level": "normal", "message": ""}
 
         pct   = overview.get("change_pct", 0)
-        value = overview.get("value", 0)
+        value = overview["price"]
         change = overview.get("change", 0)
 
         level = "normal"
@@ -71,10 +71,10 @@ async def push_anomaly_alert(anomaly: dict):
         if not subs:
             return
 
-        msg = anomaly["message"]
+        msg = anomaly["message"] + "（約延遲 20 分鐘）"
         eligible = []
         for sub in subs:
-            if await check_and_record(sub.line_user_id, "alert", msg):
+            if await check_and_record(sub.line_user_id, "alert", f"market_anomaly:{anomaly['change_pct'] > 0}:{anomaly['level']}"):
                 eligible.append(sub.line_user_id)
 
         skipped = len(subs) - len(eligible)

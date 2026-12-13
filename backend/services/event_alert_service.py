@@ -8,7 +8,7 @@ logger = logging.getLogger(__name__)
 
 # 去重快取：(code, event_type) → timestamp
 _ALERT_CACHE: dict = {}
-_DEDUP_TTL = 3600  # 1小時去重
+_DEDUP_TTL = 20 * 3600  # 同一天只提醒一次
 
 
 def _is_dup(code: str, etype: str) -> bool:
@@ -47,13 +47,12 @@ async def scan_event_alerts() -> list:
     """掃描全市場事件"""
     alerts: list = []
     try:
-        from backend.services.report_screener import _rt_cache, _fetch_rt_cache
-        prices = _rt_cache.get("prices", {})
-        if not prices:
-            await _fetch_rt_cache()
-            prices = _rt_cache.get("prices", {})
+        from backend.services.report_screener import _fetch_rt_cache, is_today
+        prices = (await _fetch_rt_cache()).get("prices", {})
 
-        for code, data in list(prices.items())[:2000]:
+        for code, data in prices.items():
+            if not is_today(data.get("date") or "") or "change_pct" not in data:      # 昨天的漲跌不當成今天的
+                continue
             name = data.get("name", code) or code
             change_pct = float(data.get("change_pct", 0) or 0)
             close      = float(data.get("close", 0) or 0)
@@ -63,7 +62,7 @@ async def scan_event_alerts() -> list:
                 alerts.append(EventAlert(
                     event_type="price_surge", stock_id=code, stock_name=name,
                     value=change_pct, threshold=5.0,
-                    message=f"今日上漲 {change_pct:.1f}%（超過5%警戒線）\n現價：{close:.1f}",
+                    message=f"今日上漲 {change_pct:.1f}%（超過5%警戒線）\n收盤：{close:.1f}",
                     severity="opportunity"
                 ))
                 _mark(code, "price_surge")
@@ -73,7 +72,7 @@ async def scan_event_alerts() -> list:
                 alerts.append(EventAlert(
                     event_type="price_drop", stock_id=code, stock_name=name,
                     value=change_pct, threshold=-5.0,
-                    message=f"今日下跌 {change_pct:.1f}%（超過-5%警戒線）\n現價：{close:.1f}",
+                    message=f"今日下跌 {change_pct:.1f}%（超過-5%警戒線）\n收盤：{close:.1f}",
                     severity="warning"
                 ))
                 _mark(code, "price_drop")
@@ -120,7 +119,7 @@ async def scan_event_alerts() -> list:
 
         inst_results = await _asyncio.gather(*[_safe_inst(c) for c in WATCH_CODES])
         for code, inst in inst_results:
-            if not isinstance(inst, dict):
+            if not isinstance(inst, dict) or not is_today(str(inst.get("date") or "")[:10]):
                 continue
             fn = float(inst.get("foreign_net", 0) or 0) / 1000  # 轉為張
             if fn >= 5000 and not _is_dup(code, "foreign_buy"):

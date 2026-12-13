@@ -79,7 +79,7 @@ export default function Quote() {
         <div className="grid grid-cols-2 gap-3">
           <Card title={`${quote.name} (${quote.code})`}>
             <div className="text-4xl font-bold text-terminal-text mb-2">{quote.price}</div>
-            {quote.change == null ? <span className="text-terminal-muted">漲跌不明</span> : <PriceTag value={quote.change} pct={quote.change_pct ?? undefined} />}
+            <PriceTag value={quote.change} pct={quote.change_pct} />
             <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
               <span className={quote.is_realtime ? "text-terminal-green" : "text-terminal-yellow"}>
                 {quote.source_label || (quote.is_realtime ? "即時" : "收盤")}
@@ -92,7 +92,7 @@ export default function Quote() {
                 ["開盤", quote.open],
                 ["最高", quote.high],
                 ["最低", quote.low],
-                ["成交量", quote.volume?.toLocaleString()],
+                ["成交量", quote.volume?.toLocaleString() ?? "—"],
               ].map(([label, val]) => (
                 <div key={label} className="flex justify-between py-1 border-b border-terminal-border/30">
                   <span>{label}</span>

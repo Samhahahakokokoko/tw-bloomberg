@@ -222,9 +222,9 @@ def test_impossible_timestamps_are_rejected():
 
 
 def test_conclusions_may_not_carry_figures():
-    for ok in ("萬一跌破就停手", "千萬不要追高", "先等指數站回 20 日線", "觀察 3 天", "外資態度一致"):
+    for ok in ("萬一跌破就停手", "千萬不要追高", "大陸與零售數據一致轉弱，參考第四季財報", "三大法人若一起賣，先退一步", "先等指數站回 20 日線", "觀察 3 天", "外資態度一致"):
         assert ac.no_figures(ok), ok
-    for bad in ("外資賣超 80 億", "外資賣超八十億", "跌破 39,424", "跌五成", "上漲 3%", "看１２３", "預估上漲三個百分點", "300月營收", "上看壹萬點", "看三百", "翻倍", "上看萬八", "挑戰千二", "守住萬一", "目標十七", "看二零二五"):
+    for bad in ("外資賣超 80 億", "外資賣超八十億", "跌破 39,424", "跌五成", "上漲 3%", "看１２３", "預估上漲三個百分點", "300月營收", "上看壹萬點", "看三百", "翻倍", "上看萬八", "挑戰千二", "守住萬一", "目標十七", "看二零二五", "上看一一", "上看①", "目標Ⅷ", "十分之一機會", "看參萬"):
         assert not ac.no_figures(bad), bad
 
 
@@ -762,3 +762,118 @@ def test_breadth_without_prices_gives_no_score(monkeypatch):
     monkeypatch.setattr(rs, "_fetch_rt_cache", empty)
     with pytest.raises(sp.NoRealData):
         go(mb.calculate_breadth())
+
+
+def test_old_rule_results_are_not_shown_or_reused(store, monkeypatch):
+    day = dj.now_tpe().date().isoformat()
+    (store / ac.FILE).write_text(json.dumps({"videos": {"v": {"ok": True, "check": 2, "day": day}}, "days": {day: {"result": {"stance": "偏多"}}}}), encoding="utf-8")
+    ac.load()
+    assert ac.note("v") is None and "沒有完成" in ac.council_text()
+
+
+def test_video_gap_allowance_is_one_frame():
+    assert ac.TAIL == 5
+
+
+def _cache(day, **over):
+    return {"prices": {str(1000 + i): {"close": 10.0, "change_pct": -6.0, "change": -0.6, "volume": 500, "name": "甲", "date": day, **over} for i in range(50)}, "chips": {}}
+
+
+def test_yesterdays_selloff_is_never_pushed_as_todays(monkeypatch):
+    from backend.services import event_alert_service as ea, market_breadth as mb, report_screener as rs, twse_service as tw
+    sent, box = [], {}
+
+    async def cache(): return box["c"]
+    async def push(s): sent.append(s.date)
+    async def inst(c): return {"foreign_net": 9e9, "date": box["day"]}
+    for m, k, v in ((rs, "_fetch_rt_cache", cache), (mb, "push_breadth_warning", push), (tw, "fetch_institutional", inst), (ea, "_ALERT_CACHE", {})):
+        monkeypatch.setattr(m, k, v)
+    today = dj.now_tpe().date().isoformat()
+    for day, n in (("2026-01-05", 0), (today, 1)):
+        box.update(c=_cache(day), day=day)
+        go(mb.run_breadth_check())
+        alerts = go(ea.scan_event_alerts())
+        assert len(sent) == n and bool(alerts) == bool(n)
+    assert "2026-01-05" in mb.BreadthSnapshot(date="2026-01-05").summary_text()
+
+
+def test_breadth_failure_is_not_a_neutral_score(monkeypatch):
+    from backend.services import market_breadth as mb, report_screener as rs
+
+    async def boom(): raise ValueError("x")
+    monkeypatch.setattr(rs, "_fetch_rt_cache", boom)
+    with pytest.raises(sp.NoRealData):
+        go(mb.calculate_breadth())
+
+
+def test_index_alarm_uses_todays_index_only(monkeypatch):
+    from backend.services import market_anomaly_service as ma
+    q = {}
+
+    async def quote(c):
+        assert c == "^TWII"
+        return q
+    monkeypatch.setattr(ma, "fetch_trigger_quote", quote)
+    assert not go(ma.check_market_anomaly())["has_anomaly"]
+    q.update(price=30000.0, change=-1600.0, change_pct=-5.06)
+    assert go(ma.check_market_anomaly())["level"] == "warning"
+
+
+def test_market_scan_ranks_one_day_and_is_not_pushed_when_old(monkeypatch):
+    from backend.services import line_push, market_scan_service as ms, twse_service as tw
+
+    async def a(): return [dict(Code="2330", Name="甲", ClosingPrice="110", Change="10", TradeVolume="5000000", Date="1151211"), dict(Code="1101", Name="乙", ClosingPrice="10", Change="--", TradeVolume="1", Date="1151211")]
+    async def b(): return [dict(SecuritiesCompanyCode="6488", CompanyName="丙", Close="5", Change="4", TradingShares="9", Date="1151210")]
+    async def no(*x, **k): raise AssertionError("pushed")
+    for m, k, v in ((tw, "_raw_twse_daily_all", a), (tw, "_raw_tpex_daily_all", b), (ms, "_cache", None), (line_push, "push_line_messages", no)):
+        monkeypatch.setattr(m, k, v)
+    d = go(ms.run_market_scan())
+    assert [g["code"] for g in d["gainers"]] == ["2330"] and d["date"] == "2026-12-11" and d["gainers"][0]["volume"] == 5000
+    assert "2026-12-11" in ms.format_scan_report(d)
+    go(ms.push_scan_to_subscribers())
+
+
+def test_missing_volume_is_unknown_not_zero():
+    from backend.services import twse_service as tw
+    assert "volume" not in tw._normalize_twse_quote({"ClosingPrice": "10", "Change": "1", "TradeVolume": "--"})
+    assert tw.lots("1,234,567") == {"volume": 1234} and tw.lots("0") == {"volume": 0}
+
+
+def test_watchlist_keeps_unknown_change_and_ignores_old_prices_for_stops(monkeypatch):
+    from types import SimpleNamespace as N
+    from backend.services import watchlist_service as ws
+    item = N(id=1, stock_code="2330", stock_name="甲", target_price=None, stop_loss=120, note="", created_at=None)
+
+    class DB:
+        async def execute(self, q): return N(scalars=lambda: N(all=lambda: [item]))
+    q = {"price": 100, "as_of": "2026-01-05"}
+
+    async def quote(c): return q
+    monkeypatch.setattr(ws, "fetch_realtime_quote", quote)
+    r, = go(ws.get_watchlist(DB(), "U"))
+    assert r["change"] is None and r["change_pct"] is None and not r["sl_triggered"]
+    q["as_of"] = dj.now_tpe().date().isoformat()
+    assert go(ws.get_watchlist(DB(), "U"))[0]["sl_triggered"]
+
+
+def test_pattern_report_has_no_invented_prices(monkeypatch):
+    from backend.services import price_forecast_service as pf
+
+    async def hist(c): return [{"close": 100 + i % 7, "high": 108, "low": 99, "volume": 10} for i in range(60)]
+    async def quote(c): return {"close": 103, "name": "甲"}
+    monkeypatch.setattr(pf, "_get_hist", hist)
+    monkeypatch.setattr(pf, "_get_quote", quote)
+    t = pf.format_forecast_report(go(pf._build_forecast("2330")))
+    assert "RSI" in t and "D+1" not in t and "信心" not in t and "目標" not in t
+
+
+def test_unscored_analyst_shows_no_win_rate():
+    from backend.services import analyst_tracker as at
+    a = dict(name="甲", tier_label="新追蹤", specialty="", total_calls=3, win_rate=0.7, avg_return=0, reliability_score=70, scored=False, recent_calls=[])
+    assert "70%" not in at.format_analyst_list([a]) and "70" not in at.format_analyst_stats(a)
+    assert "70%" in at.format_analyst_list([{**a, "scored": True}])
+
+
+def test_no_intraday_job_reports_the_previous_close():
+    src = (ROOT / "backend/utils/scheduler.py").read_text(encoding="utf-8")
+    assert "_run_breadth_check" not in src and 'id="market_breadth"' not in src

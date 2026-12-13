@@ -141,8 +141,10 @@ async def get_all_sources(enabled_only: bool = False) -> list[dict]:
         q = q.order_by(Analyst.tier, desc(Analyst.quality_score))
         r = await db.execute(q)
         analysts = r.scalars().all()
+        from .analyst_tracker import scored_ids
+        scored = await scored_ids(db)
 
-    return [_analyst_to_dict(a) for a in analysts]
+    return [{**_analyst_to_dict(a), "scored": a.analyst_id in scored} for a in analysts]
 
 
 def _analyst_to_dict(a) -> dict:
@@ -183,7 +185,7 @@ def format_source_list(sources: list[dict]) -> str:
         lines.append(f"\n{TIER_CONFIG[tier]['label']}：")
         for s in tier_sources:
             status = "✅" if s["enabled"] else "⏸"
-            wr     = f"勝率{s['win_rate']*100:.0f}%" if s["total_calls"] > 0 else "新追蹤"
+            wr     = f"勝率{s['win_rate']*100:.0f}%" if s["scored"] else "新追蹤"
             lines.append(f"  {status} {s['name']}  {s['specialty'][:15]}  {wr}")
     return "\n".join(lines)
 

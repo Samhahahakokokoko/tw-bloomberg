@@ -87,9 +87,9 @@ async def _analyze_impact(event_text: str) -> dict:
         "event":       event_text,
         "sentiment":   "負面" if is_negative else "正面",
         "severity":    severity,
-        "benefits":    [{"code": c, **stock_info.get(c, {"name": c, "close": 0, "chg": 0})}
+        "benefits":    [{"code": c, **stock_info.get(c, {"name": c, "close": 0, "chg": None})}
                         for c in benefits],
-        "victims":     [{"code": c, **stock_info.get(c, {"name": c, "close": 0, "chg": 0})}
+        "victims":     [{"code": c, **stock_info.get(c, {"name": c, "close": 0, "chg": None})}
                         for c in victims],
         "related":     related_codes[:6],
         "analysis":    analysis,
@@ -176,22 +176,21 @@ def format_impact_report(data: dict) -> str:
         "",
     ]
 
+    from .twse_service import pct_text
     if benefits:
         lines.append("📈 受益股（Top 3）")
         for s in benefits:
-            chg  = float(s.get("chg", 0) or s.get("change_pct", 0) or 0)
-            icon = "▲" if chg > 0 else ("▼" if chg < 0 else "─")
+            chg  = s.get("chg", s.get("change_pct"))
             name = s.get("name", s["code"])
-            lines.append(f"  [{s['code']}] {name:<8} {icon}{abs(chg):.1f}%")
+            lines.append(f"  [{s['code']}] {name:<8} {pct_text(chg)}")
         lines.append("")
 
     if victims:
         lines.append("📉 受害股（Top 3）")
         for s in victims:
-            chg  = float(s.get("chg", 0) or s.get("change_pct", 0) or 0)
-            icon = "▲" if chg > 0 else ("▼" if chg < 0 else "─")
+            chg  = s.get("chg", s.get("change_pct"))
             name = s.get("name", s["code"])
-            lines.append(f"  [{s['code']}] {name:<8} {icon}{abs(chg):.1f}%")
+            lines.append(f"  [{s['code']}] {name:<8} {pct_text(chg)}")
         lines.append("")
 
     lines += [

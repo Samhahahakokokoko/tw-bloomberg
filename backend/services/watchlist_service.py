@@ -19,19 +19,22 @@ async def get_watchlist(db: AsyncSession, user_id: str = "") -> list[dict]:
         except Exception as e:
             quote = {}
 
-        current_price = quote.get("price", 0)
-        change_pct    = quote.get("change_pct", 0)
-        change        = quote.get("change", 0)
+        current_price = quote.get("price") or 0
+        change_pct    = quote.get("change_pct")      # None = 不知道
+        change        = quote.get("change")
         stock_name    = item.stock_name or quote.get("name", "")
 
-        sl_triggered = bool(item.stop_loss and current_price > 0 and current_price <= item.stop_loss)
-        tp_triggered = bool(item.target_price and current_price > 0 and current_price >= item.target_price)
+        from .report_screener import is_today
+        fresh = is_today(str(quote.get("as_of") or "")[:10])      # 停損停利只看今天的價格
+        sl_triggered = bool(fresh and item.stop_loss and current_price > 0 and current_price <= item.stop_loss)
+        tp_triggered = bool(fresh and item.target_price and current_price > 0 and current_price >= item.target_price)
 
         output.append({
             "id":            item.id,
             "stock_code":    item.stock_code,
             "stock_name":    stock_name,
             "current_price": current_price,
+            "as_of":         str(quote.get("as_of") or "")[:10],
             "change":        change,
             "change_pct":    change_pct,
             "target_price":  item.target_price,

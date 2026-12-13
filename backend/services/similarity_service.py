@@ -69,7 +69,7 @@ async def _find_similar(code: str) -> dict:
             "name": q.get("name", c),
             "corr": round(corr, 3),
             "close": q.get("close", 0),
-            "chg":   float(q.get("change_pct") or 0),
+            "chg":   q.get("change_pct"),
         })
 
     verdict = _gen_verdict(code, target_quote, similar, target_hist)
@@ -135,16 +135,16 @@ def _gen_verdict(code: str, tq: dict, similar: list, target_hist: list) -> str:
     top = similar[0]
     lines = []
     # Compare performance trend
-    leader = [s for s in similar if s["chg"] > 1.0]
-    lagger = [s for s in similar if s["chg"] < -1.0]
+    leader = [s for s in similar if (s["chg"] or 0) > 1.0]
+    lagger = [s for s in similar if (s["chg"] or 0) < -1.0]
     if leader:
         names = "、".join(f"[{s['code']}]{s['name']}" for s in leader[:2])
-        lines.append(f"相似股 {names} 今日上漲，若相關性持續，{code} 可能跟進")
+        lines.append(f"相似股 {names} 最近收盤上漲，若相關性持續，{code} 可能跟進")
     if lagger:
         names = "、".join(f"[{s['code']}]{s['name']}" for s in lagger[:2])
-        lines.append(f"相似股 {names} 今日下跌，留意 {code} 連動風險")
+        lines.append(f"相似股 {names} 最近收盤下跌，留意 {code} 連動風險")
     if not leader and not lagger:
-        lines.append(f"相似股今日表現分歧，{code} 走勢需獨立判斷")
+        lines.append(f"相似股最近表現分歧，{code} 走勢需獨立判斷")
 
     lines.append(f"最相似為 [{top['code']}]{top['name']}（相關係數 {top['corr']:.2f}）")
     return "；".join(lines)
@@ -160,6 +160,8 @@ def format_similarity_report(data: dict) -> str:
     similar = data["similar"]; days = data["days"]
     verdict = data["verdict"]; ts = data["updated_at"]
 
+    from .twse_service import pct_text
+
     def _corr_bar(c, w=8):
         n = int((c + 1) / 2 * w)
         return "█" * n + "░" * (w - n)
@@ -174,13 +176,11 @@ def format_similarity_report(data: dict) -> str:
         "",
     ]
     for i, s in enumerate(similar, 1):
-        chg  = s["chg"]
-        icon = "▲" if chg > 0 else ("▼" if chg < 0 else "─")
         corr_bar = _corr_bar(s["corr"])
         lines += [
             f"  {i}. [{s['code']}] {s['name']:<8}",
             f"     相關係數：{s['corr']:.3f}  [{corr_bar}]",
-            f"     現價：{s['close']:,.1f}  今日：{icon}{abs(chg):.1f}%",
+            f"     現價：{s['close']:,.1f}  最近收盤：{pct_text(s['chg'])}",
             "",
         ]
 

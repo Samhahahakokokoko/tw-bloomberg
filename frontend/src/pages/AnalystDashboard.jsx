@@ -57,7 +57,7 @@ function AnalystRow({ a, selected, onSelect }) {
         <span style={{ fontSize: "9px", color: C.muted }}>{a.specialty?.slice(0, 15)}</span>
       </div>
       <div style={{ display: "flex", gap: "8px", fontSize: "10px" }}>
-        <span style={{ color: C.green }}>勝率{wr}%</span>
+        <span style={{ color: C.green }}>{a.scored ? `勝率${wr}%` : "新追蹤"}</span>
         <span style={{ color: retC }}>{ret >= 0 ? "+" : ""}{ret}%</span>
       </div>
     </div>
@@ -131,7 +131,7 @@ export default function AnalystDashboard() {
   const filtered = filter === "ALL" ? analysts : analysts.filter(a => a.tier === filter);
   const sel = selected || (analysts.length > 0 ? analysts[0] : null);
 
-  const radarData = sel ? [
+  const radarData = sel?.scored ? [
     { subject: "勝率",   value: sel.win_rate * 100 },
     { subject: "平均報酬", value: Math.max(0, sel.avg_return * 100 + 5) * 5 },
     { subject: "品質分",  value: sel.quality_score * 100 },
@@ -199,7 +199,7 @@ export default function AnalystDashboard() {
                     <TierBadge tier={sel.tier} />
                   </div>
                   <div style={{ textAlign: "right", fontSize: "11px" }}>
-                    <div style={{ color: C.green }}>勝率 {(sel.win_rate * 100).toFixed(0)}%</div>
+                    <div style={{ color: C.green }}>{sel.scored ? `勝率 ${(sel.win_rate * 100).toFixed(0)}%` : "還沒有可驗證的成績"}</div>
                     <div style={{ color: sel.avg_return >= 0 ? C.red : C.green }}>
                       平均 {sel.avg_return >= 0 ? "+" : ""}{(sel.avg_return * 100).toFixed(1)}%
                     </div>

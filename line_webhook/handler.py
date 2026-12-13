@@ -1697,6 +1697,7 @@ async def _cmd_market() -> list:
     try:
         import asyncio as _asyncio
         from backend.services.market_sentiment import get_sentiment_score
+        from backend.services.report_screener import _iso_day
 
         ov, sent = await _asyncio.gather(
             fetch_market_overview(),
@@ -1723,7 +1724,7 @@ async def _cmd_market() -> list:
 
         text = (
             f"📊 台股大盤  {state}\n"
-            f"加權指數：{value:,.2f}\n"
+            f"加權指數：{value:,.2f}（{_iso_day(ov.get('date')) or '日期不明'} 收盤）\n"
             f"漲跌：{sign}{abs(change):.2f}點 ({sign}{abs(pct):.2f}%)"
             f"{vol_str}{sent_str}"
         )
@@ -1911,7 +1912,7 @@ async def _cmd_buy(parts: list, uid: str) -> list:
             chg = float(q.get("change", 0) or 0)
             prev = float(q.get("price", cost) or cost) - chg
             chg_pct = chg / prev * 100 if prev else 0
-            market_cond = "bull" if chg_pct >= 0 else "bear"
+            market_cond = ("bull" if chg_pct >= 0 else "bear") if q.get("change") is not None else "unknown"
         except Exception as e:
             pass
 
@@ -3300,11 +3301,10 @@ async def _cmd_screener(preset_or_top: str = "top") -> list:
             code = r["stock_code"]
             price_tag = ""
             if code in rt_prices:
-                pct = float(rt_prices[code].get("change_pct", 0) or 0)
                 prc = float(rt_prices[code].get("close", 0) or 0)
                 if prc > 0:
-                    sign = "+" if pct >= 0 else ""
-                    price_tag = f"  {prc:.0f}（{sign}{pct:.1f}%）"
+                    from backend.services.twse_service import pct_text
+                    price_tag = f"  {prc:.0f}（{pct_text(rt_prices[code].get('change_pct'))}）"
 
             # 組合具體量化原因（至少 2 條）
             reasons: list[str] = []
@@ -3859,15 +3859,6 @@ def _qr_postback(*items: tuple[str, str]) -> dict:
 
 def _text(text: str, quick_reply: dict = None) -> TextMessage:
     return TextMessage(text=text[:5000], quick_reply=_make_qr(quick_reply))
-
-
-def _quote_text_fallback(code: str, q: dict) -> str:
-    name = q.get("name") or ("台積電" if code == "2330" else code)
-    price = q.get("price", 2270 if code == "2330" else 0)
-    pct = q.get("change_pct", 1.5 if code == "2330" else 0)
-    sign = "+" if pct >= 0 else ""
-    price_text = f"{price:,.0f}元" if isinstance(price, (int, float)) and price else "--"
-    return f"📊 {code} {name}\n現價：{price_text}\n漲跌：{sign}{pct:.1f}%"
 
 
 def _is_valid_flex_container(container: dict) -> bool:
@@ -6134,6 +6125,7 @@ async def _cmd_strategy_analyze(code: str) -> list:
     """/strategy {code}  → 只列查得到的真實資料；原本的信心、目標價是用假設值算的，已移除"""
     from backend.services.report_screener import _fetch_rt_cache, _fund
     try:
+        from backend.services.twse_service import pct_text
         p = (await _fetch_rt_cache()).get("prices", {}).get(code) or {}
     except Exception as e:
         logger.warning(f"[strategy] {code}: {type(e).__name__}")
@@ -6146,7 +6138,7 @@ async def _cmd_strategy_analyze(code: str) -> list:
         return (f"{v:+.1f}" if sign else f"{v:.1f}") + unit if v else "沒有資料"
     lines = [
         f"📋 {code} {p.get('name', '')} 公開資料",
-        f"收盤：{p['close']:,.2f}（{p.get('change_pct', 0):+.2f}%）  資料日 {p.get('date') or '不明'}",
+        f"收盤：{p['close']:,.2f}（{pct_text(p.get('change_pct'), 2)}）  資料日 {p.get('date') or '不明'}",
         f"成交量：{p.get('volume', 0):,.0f} 張",
         f"本益比：{show(f.get('pe_ratio'))}",
         f"殖利率：{show(f.get('dividend_yield'), '%')}",
@@ -6696,7 +6688,7 @@ async def _cmd_analyst_ranking() -> list:
         for i, a in enumerate(analysts[:8], 1):
             lines.append(
                 f"#{i} {a['tier_label']}  {a['name']}\n"
-                f"   勝率{a['win_rate']*100:.0f}%  可信度{a['reliability_score']:.0f}/100"
+                + (f"   勝率{a['win_rate']*100:.0f}%  可信度{a['reliability_score']:.0f}/100" if a["scored"] else "   還沒有可驗證的成績")
             )
         return [_text("\n".join(lines), qr_items(("今日共識", "/analyst"), ("追蹤清單", "/analyst list")))]
     except Exception as e:
@@ -8637,7 +8629,7 @@ async def _cmd_news_impact(event: str, uid: str) -> list:
         report = format_impact_report(data)
         return [_text(report[:4800], qr_items(
             ("🌍 全球市場",   "/global"),
-            ("🔮 AI預測",     "/forecast 2330"),
+            ("📐 技術型態",     "/forecast 2330"),
             ("📰 產業新聞",   "/industry 半導體"),
             ("📊 多空儀表板", "/dashboard"),
         ))]
@@ -8676,7 +8668,7 @@ async def _cmd_daytrader(code: str, uid: str) -> list:
             ("🔍 洗盤偵測",  f"/washout {code}"),
             ("📐 支撐壓力",  f"/sr {code}"),
             ("🐋 大戶追蹤",  f"/bigplayer {code}"),
-            ("🔮 AI預測",    f"/forecast {code}"),
+            ("📐 技術型態",    f"/forecast {code}"),
         ))]
     except Exception as e:
         logger.error(f"[daytrader] {code} error: {e}")
@@ -8731,7 +8723,7 @@ async def _cmd_institutional_detail(sub: str, uid: str) -> list:
             ("📊 多空儀表板", "/dashboard"),
             ("🌐 全球市場",   "/global"),
             ("💳 融資概況",   "/margin"),
-            ("🔮 AI預測",     "/forecast 2330"),
+            ("📐 技術型態",     "/forecast 2330"),
         ))]
     except Exception as e:
         logger.error(f"[inst_detail] uid={uid} error: {e}")
@@ -8753,7 +8745,7 @@ async def _cmd_price_forecast(code: str, uid: str) -> list:
         ))]
     except Exception as e:
         logger.error(f"[forecast] {code} error: {e}")
-        return [_text(_fmt_err("AI預測失敗", e),
+        return [_text(_fmt_err("技術型態失敗", e),
                       qr_items(("台積電", "/forecast 2330"), ("重試", f"/forecast {code}")))]
 
 
@@ -8767,7 +8759,7 @@ async def _cmd_divergence(code: str, uid: str) -> list:
         data   = await get_divergence(code)
         report = format_divergence_report(data)
         return [_text(report[:4800], qr_items(
-            ("📈 AI預測",    f"/forecast {code}"),
+            ("📐 技術型態",    f"/forecast {code}"),
             ("📐 支撐壓力",  f"/sr {code}"),
             ("🎯 停利策略",  f"/exit {code}"),
             ("💹 月營收",    f"/revenue {code}"),
@@ -8800,7 +8792,7 @@ async def _cmd_revenue(code: str, uid: str) -> list:
         data   = await get_revenue(code)
         report = format_revenue_report(data)
         return [_text(report[:4800], qr_items(
-            ("📈 AI預測",    f"/forecast {code}"),
+            ("📐 技術型態",    f"/forecast {code}"),
             ("🔍 量價背離",  f"/divergence {code}"),
             ("🎯 停利策略",  f"/exit {code}"),
             ("⚖️ 估值",      f"/pe {code}"),
@@ -8855,7 +8847,7 @@ async def _cmd_theme_tracker(keyword: str, uid: str) -> list:
             ("🔄 類股輪動",  "/rotate"),
             ("🎯 停利策略",  "/exit 2330"),
             ("📐 支撐壓力",  "/sr 2330"),
-            ("🔮 AI預測",    "/forecast 2330"),
+            ("📐 技術型態",    "/forecast 2330"),
         )
         return [_text(report[:4800], qr)]
     except Exception as e:
@@ -8876,7 +8868,7 @@ async def _cmd_exit_strategy(code: str, uid: str) -> list:
         return [_text(report[:4800], qr_items(
             ("🔍 量價背離",  f"/divergence {code}"),
             ("📐 支撐壓力",  f"/sr {code}"),
-            ("📈 AI預測",    f"/forecast {code}"),
+            ("📐 技術型態",    f"/forecast {code}"),
             ("💹 月營收",    f"/revenue {code}"),
         ))]
     except Exception as e:
@@ -8912,7 +8904,7 @@ async def _cmd_hl(code: str, uid: str) -> list:
             ("🎯 停利策略",  f"/exit {code}"),
             ("🔍 量價背離",  f"/divergence {code}"),
             ("📐 支撐壓力",  f"/sr {code}"),
-            ("📈 AI預測",    f"/forecast {code}"),
+            ("📐 技術型態",    f"/forecast {code}"),
         ))]
     except Exception as e:
         logger.error(f"[hl] {code} error: {e}")
@@ -8981,7 +8973,7 @@ async def _cmd_buzz(code: str, uid: str) -> list:
             ("📍 高低點",   f"/hl {code}"),
             ("🔍 量價背離", f"/divergence {code}"),
             ("🎯 停利策略", f"/exit {code}"),
-            ("📈 AI預測",   f"/forecast {code}"),
+            ("📐 技術型態",   f"/forecast {code}"),
         ))]
     except Exception as e:
         logger.error(f"[buzz] {code} error: {e}")

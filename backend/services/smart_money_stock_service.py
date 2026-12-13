@@ -186,9 +186,9 @@ def _ai_verdict(code: str, big_order: dict, branch: dict,
         action = "聰明錢略偏多，但未形成明確趨勢"
 
     price = float(quote.get("close") or 0)
-    chg   = float(quote.get("change_pct") or 0)
+    from .twse_service import pct_text
     return (
-        f"現價 {price:,.1f}（{chg:+.1f}%）。"
+        f"現價 {price:,.1f}（{pct_text(quote.get('change_pct'))}）。"
         f"大單趨勢「{trend}」，{branch_label}。"
         f"{action}。"
     )

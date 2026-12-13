@@ -35,7 +35,7 @@ class BreadthSnapshot:
         arrow = "▲" if self.advance_decline_ratio >= 0.5 else "▼"
         warn  = "  ⚠️ 廣度惡化" if self.warning else ""
         return (
-            f"📊 市場廣度{warn}\n"
+            f"📊 市場廣度{warn}（{self.date} 收盤）\n"
             f"  上漲 {self.advances} / 下跌 {self.declines}（成交 200 張以上）\n"
             f"  強勢股佔比 {self.strong_pct:.0f}%\n"
             f"  廣度評分 {self.breadth_score:.0f}/100"
@@ -48,8 +48,12 @@ async def calculate_breadth() -> BreadthSnapshot:
     """
     snap = BreadthSnapshot(date=datetime.now().strftime("%Y-%m-%d"))
     try:
-        from .report_screener import async_all_screener
-        rows = await async_all_screener(5000)
+        from .report_screener import _fetch_rt_cache, _market_rows
+        cache = await _fetch_rt_cache()
+        prices = cache.get("prices", {})
+        snap.date = max((p.get("date") or "" for p in prices.values()), default="")
+        # 兩個市場更新時間不同，只算同一天的
+        rows = _market_rows({**cache, "prices": {k: p for k, p in prices.items() if p.get("date") == snap.date}}, 5000) if snap.date else []
         if not rows:
             no_data("市場廣度")
 
@@ -79,6 +83,7 @@ async def calculate_breadth() -> BreadthSnapshot:
         raise
     except Exception as e:
         logger.warning(f"[market_breadth] calculate failed: {e}")
+        no_data("市場廣度")
 
     return snap
 
@@ -101,7 +106,7 @@ async def push_breadth_warning(snap: BreadthSnapshot):
         return
 
     text = (
-        "⚠️ 市場廣度警告\n\n"
+        f"⚠️ 市場廣度警告（{snap.date} 收盤）\n\n"
         f"上漲 {snap.advances} 家、下跌 {snap.declines} 家\n"
         f"廣度評分：{snap.breadth_score:.0f}/100\n\n"
         "建議：市場轉弱，考慮降低倉位\n"
@@ -141,7 +146,8 @@ async def run_breadth_check():
             f" strong={snap.strong_pct:.0f}% score={snap.breadth_score:.0f}"
             f" warning={snap.warning}"
         )
-        if snap.warning:
+        from .report_screener import is_today
+        if snap.warning and is_today(snap.date):      # 昨天的跌不當成今天的警告
             await push_breadth_warning(snap)
     except Exception as e:
         logger.error(f"[market_breadth] run failed: {e}")

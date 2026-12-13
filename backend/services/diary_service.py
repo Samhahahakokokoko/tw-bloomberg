@@ -62,7 +62,9 @@ async def generate_diary(uid: str = "") -> str:
             for code, q in zip(watch_codes, quotes):
                 if isinstance(q, Exception) or not q:
                     continue
-                pct = float(q.get("change_pct", 0) or 0)
+                if q.get("change_pct") is None:
+                    continue
+                pct = float(q["change_pct"])
                 name = q.get("name", code)
                 perf.append((code, name, pct))
             perf.sort(key=lambda x: x[2], reverse=True)
@@ -78,7 +80,7 @@ async def generate_diary(uid: str = "") -> str:
             prices = _rt_cache.get("prices", {})
             if prices:
                 movers = sorted(
-                    [(c, v) for c, v in prices.items()],
+                    [(c, v) for c, v in prices.items() if "change_pct" in v],
                     key=lambda x: float(x[1].get("change_pct", 0) or 0),
                     reverse=True,
                 )

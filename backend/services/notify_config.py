@@ -28,7 +28,7 @@ NOTIFY_LABELS: dict[str, str] = {
     "investor_meetings_weekly": "週一08:10 法說會日曆",
     "ai_contest_pick":          "週一07:00 AI選股競賽",
     # 盤中推播
-    "market_scan":              "10/12/14點 市場掃描",
+    "market_scan":              "16:20 收盤市場掃描",
     "dashboard_snapshot":       "盤中多空儀表板",
     "pcr_alert":                "盤中PCR警報",
     "black_swan_alert":         "黑天鵝預警",

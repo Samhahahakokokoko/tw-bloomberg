@@ -124,8 +124,7 @@ async def _fetch_twse_daily_quote(stock_code: str) -> dict:
             return {
                 "code": stock_code, "name": p.get("name", stock_code),
                 "price": p["close"], "close": p["close"],
-                **{k: p[k] for k in ("change", "change_pct") if k in p},
-                "volume": p.get("volume", 0),
+                **{k: p[k] for k in ("change", "change_pct", "volume") if k in p},
                 "source": "rt_cache_daily", "source_label": "TWSE 收盤",
                 "is_realtime": False, "as_of": p.get("date", ""),
                 "is_stale": p.get("date", "") != datetime.now().strftime("%Y-%m-%d"),
@@ -146,17 +145,18 @@ async def fetch_trigger_quote(stock_code: str) -> dict:
     from zoneinfo import ZoneInfo
     tpe = ZoneInfo("Asia/Taipei")
     async with _TRIGGER_SLOTS, httpx.AsyncClient(timeout=10, headers={"User-Agent": "Mozilla/5.0"}) as client:
-        for suffix in ("TW", "TWO"):
+        index = stock_code.startswith("^")      # 大盤指數沒有成交張數
+        for suffix in ("",) if index else (".TW", ".TWO"):
             try:
-                r = await client.get(f"https://query1.finance.yahoo.com/v8/finance/chart/{stock_code}.{suffix}", params={"interval": "1d", "range": "1d"})
+                r = await client.get(f"https://query1.finance.yahoo.com/v8/finance/chart/{stock_code}{suffix}", params={"interval": "1d", "range": "1d"})
                 m = r.json()["chart"]["result"][0]["meta"]
                 price, prev = float(m["regularMarketPrice"]), float(m.get("chartPreviousClose") or 0)
                 at = datetime.fromtimestamp(int(m["regularMarketTime"]), tpe)
                 volume = int(m.get("regularMarketVolume") or 0)
             except Exception as e:
-                logger.debug(f"[trigger] {stock_code}.{suffix}: {type(e).__name__}")
+                logger.debug(f"[trigger] {stock_code}{suffix}: {type(e).__name__}")
                 continue
-            if price <= 0 or volume <= 0 or at.date() != datetime.now(tpe).date():
+            if price <= 0 or (volume <= 0 and not index) or at.date() != datetime.now(tpe).date():
                 return {}
             return {"code": stock_code, "price": price, "close": price, "change": round(price - prev, 2) if prev else None,      # 不知道昨收就不給漲跌
                     "change_pct": round((price / prev - 1) * 100, 2) if prev else None, "volume": volume // 1000,
@@ -279,6 +279,17 @@ async def fetch_stock_list() -> list[dict]:
     return []
 
 
+def pct_text(v, digits: int = 1) -> str:
+    """漲跌幅的文字；None = 不知道。"""
+    return "漲跌不明" if v is None else f"{v:+.{digits}f}%"
+
+
+def lots(shares) -> dict:
+    """成交股數 → 張；欄位不是數字就不給，不當成零成交。"""
+    s = str(shares or "").replace(",", "").strip()
+    return {"volume": int(s) // 1000} if s.isdigit() else {}
+
+
 def _change(price, change) -> dict:
     """漲跌欄位看不懂（--、空白、X）就不給，不當成平盤。"""
     try:
@@ -298,7 +309,7 @@ def _normalize_twse_quote(item: dict) -> dict:
         "open": _safe_float(item.get("OpeningPrice")),
         "high": _safe_float(item.get("HighestPrice")),
         "low": _safe_float(item.get("LowestPrice")),
-        "volume": _parse_int(item.get("TradeVolume")) // 1000,
+        **lots(item.get("TradeVolume")),
         **_change(item.get("ClosingPrice"), item.get("Change")),
         "date": date,
         "source": "twse_daily_close",
@@ -321,7 +332,7 @@ def _normalize_tpex_quote(item: dict) -> dict:
         "open": _safe_float(item.get("Open")),
         "high": _safe_float(item.get("High")),
         "low": _safe_float(item.get("Low")),
-        "volume": _parse_int(item.get("TradingShares")) // 1000,
+        **lots(item.get("TradingShares")),
         **_change(item.get("Close"), item.get("Change")),
         "date": date,
         "source": "tpex_daily_close",
