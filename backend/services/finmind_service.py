@@ -201,9 +201,13 @@ async def fetch_institutional_detail(stock_code: str, start_date: str = "") -> l
     raw = await _get("TaiwanStockInstitutionalInvestorsBuySell", stock_code, start_date)
 
     by_date: dict[str, dict] = {}
+    seen: dict[str, set] = {}      # 每天實際收到哪幾種法人
     for r in raw:
         d    = r.get("date", "")
         name = r.get("name", "")
+        if r.get("buy") is None or r.get("sell") is None:
+            continue
+        seen.setdefault(d, set()).add(name.split("_")[0])
         buy  = int(float(r.get("buy",  0) or 0)) // 1000  # 股 → 張
         sell = int(float(r.get("sell", 0) or 0)) // 1000
         diff = buy - sell
@@ -211,7 +215,7 @@ async def fetch_institutional_detail(stock_code: str, start_date: str = "") -> l
             by_date[d] = {"date": d, "foreign_buy": 0, "foreign_sell": 0, "foreign_net": 0,
                           "trust_buy": 0, "trust_sell": 0, "trust_net": 0,
                           "dealer_buy": 0, "dealer_sell": 0, "dealer_net": 0}
-        if name == "Foreign_Investor":
+        if name in ("Foreign_Investor", "Foreign_Dealer_Self"):
             by_date[d]["foreign_buy"]  += buy
             by_date[d]["foreign_sell"] += sell
             by_date[d]["foreign_net"]  += diff
@@ -219,11 +223,13 @@ async def fetch_institutional_detail(stock_code: str, start_date: str = "") -> l
             by_date[d]["trust_buy"]  = buy
             by_date[d]["trust_sell"] = sell
             by_date[d]["trust_net"]  = diff
-        elif name == "Dealer":
+        elif name in ("Dealer", "Dealer_self", "Dealer_Hedging"):
             by_date[d]["dealer_buy"]  += buy
             by_date[d]["dealer_sell"] += sell
             by_date[d]["dealer_net"]  += diff
 
+    # 三大法人沒有到齊的日子不用，不把缺的當成 0
+    by_date = {d: r for d, r in by_date.items() if {"Foreign", "Investment", "Dealer"} <= seen[d]}
     for row in by_date.values():
         row["total_net"] = row["foreign_net"] + row["trust_net"] + row["dealer_net"]
 

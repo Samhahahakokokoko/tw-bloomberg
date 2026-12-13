@@ -107,7 +107,7 @@ def no_figures(line: str) -> bool:
     if any(w.upper() not in _LATIN for w in re.findall(r"[A-Za-zＡ-Ｚａ-ｚ]+", line)):      # 英文也能寫數字，只留常見縮寫
         return False
     s = _WORDS.sub("", _PERIOD.sub("", line))
-    return not (any(unicodedata.numeric(ch, None) is not None or ch in "兩○" for ch in s) or re.search(r"百分|位數|翻(?![轉多空黑紅])|倍|半|折|番|斬|碼(?<!籌碼)|基點|[數幾]成", s))
+    return not (any(unicodedata.numeric(ch, None) is not None or ch in "兩○" for ch in s) or re.search(r"百分|位數|[單雙個]位|翻(?![轉多空黑紅])|倍|半|折|番|斬|碼(?<!籌碼)|基點|[數幾]成", s))
 
 
 # ── 呼叫 AI ───────────────────────────────────────────────────────────────────
@@ -243,7 +243,7 @@ async def read_video(c: httpx.AsyncClient, budget: Budget, vid: str, length: int
     return out
 
 
-CHECK = 4          # 判斷「讀完」的規則版本；舊規則存下來的要重讀
+CHECK = 5          # 判斷「讀完」的規則版本；舊規則存下來的要重讀
 
 
 def _read(v: dict | None) -> bool:

@@ -99,7 +99,7 @@ async def _fetch_chip_from_db(stock_code: str, days: int) -> list[dict]:
                     PriceHistory.date >= cutoff,
                     PriceHistory.foreign_net.isnot(None),      # 三大法人有缺就不用這天，不補 0
                     PriceHistory.investment_trust_net.isnot(None),
-                    PriceHistory.dealer_net.isnot(None),
+                    PriceHistory.dealer_net != 0,      # 舊版把沒收到的自營商存成 0，分不出真假就不用
                 )
                 .order_by(PriceHistory.date)
             )

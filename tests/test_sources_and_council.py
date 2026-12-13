@@ -224,7 +224,7 @@ def test_impossible_timestamps_are_rejected():
 def test_conclusions_may_not_carry_figures():
     for ok in ("萬一跌破就停手", "千萬不要追高", "大陸與零售數據一致轉弱，參考第四季財報", "三大法人若一起賣，先退一步", "先等指數站回 20 日線", "觀察 3 天", "外資態度一致", "半導體先看下半年訂單", "籌碼還沒穩定", "AI 伺服器和 ETF 資金轉弱，等 Fed 談話"):
         assert ac.no_figures(ok), ok
-    for bad in ("外資賣超 80 億", "外資賣超八十億", "跌破 39,424", "跌五成", "上漲 3%", "看１２３", "預估上漲三個百分點", "300月營收", "上看壹萬點", "看三百", "翻倍", "上看萬八", "挑戰千二", "守住萬一", "目標十七", "看二零二五", "上看一一", "上看①", "目標Ⅷ", "十分之一機會", "看參萬", "萬一點", "目標 500日高", "萬一 點", "每股 30日圓", "每股 30 日 圓", "每股 30 日 圆", "每股 30 日 円", "目標價 30 日¥", "預估漲幅半成", "漲幾成", "股價腰斬", "預估漲幅半個基點", "三個基點", "預估獲利倍增", "預估獲利將翻番", "獲利將成長雙位數", "獲利恐打對折", "降息兩碼", "預估獲利將成長 double digits", "達 NT dollars twenty million"):
+    for bad in ("外資賣超 80 億", "外資賣超八十億", "跌破 39,424", "跌五成", "上漲 3%", "看１２３", "預估上漲三個百分點", "300月營收", "上看壹萬點", "看三百", "翻倍", "上看萬八", "挑戰千二", "守住萬一", "目標十七", "看二零二五", "上看一一", "上看①", "目標Ⅷ", "十分之一機會", "看參萬", "萬一點", "目標 500日高", "萬一 點", "每股 30日圓", "每股 30 日 圓", "每股 30 日 圆", "每股 30 日 円", "目標價 30 日¥", "預估漲幅半成", "漲幾成", "股價腰斬", "預估漲幅半個基點", "三個基點", "預估獲利倍增", "預估獲利將翻番", "獲利將成長雙位數", "預估獲利呈雙位增幅", "獲利恐打對折", "降息兩碼", "預估獲利將成長 double digits", "達 NT dollars twenty million"):
         assert not ac.no_figures(bad), bad
 
 
@@ -1221,3 +1221,24 @@ def test_breadth_counts_only_ordinary_shares():
     from backend.services.report_screener import common
     assert common("2330") and common("6488")
     assert not any(map(common, ("0050", "00878", "030001", "70001P", "2881A", "")))
+
+
+def test_institutional_days_with_a_missing_party_are_dropped(monkeypatch):
+    from backend.services import finmind_service as fm
+    row = lambda d, n, b: {"date": d, "name": n, "buy": b, "sell": 0}   # noqa: E731
+
+    async def raw(*a): return [row("2026-12-10", "Foreign_Investor", 5000),
+                               row("2026-12-11", "Foreign_Investor", 5000), row("2026-12-11", "Investment_Trust", 2000),
+                               row("2026-12-11", "Dealer_self", 1000), row("2026-12-11", "Dealer_Hedging", 3000)]
+    monkeypatch.setattr(fm, "_get", raw)
+    out = go(fm.fetch_institutional_detail("2330"))
+    assert [(r["date"], r["trust_net"], r["dealer_net"], r["total_net"]) for r in out] == [("2026-12-11", 2, 4, 11)]
+
+
+def test_why_sentiment_has_nothing_to_say_without_data(monkeypatch):
+    from backend.services import market_sentiment as ms, why_service as w
+
+    async def none(): sp.no_data("情緒指數")
+    monkeypatch.setattr(ms, "get_sentiment_score", none)
+    with pytest.raises(sp.NoRealData):
+        go(w.get_sentiment_why())

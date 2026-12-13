@@ -11,125 +11,13 @@ from loguru import logger
 # ── /why sentiment ────────────────────────────────────────────────────────────
 
 async def get_sentiment_why() -> str:
-    """展開情緒分數的逐步計算過程"""
-    score = 50.0
-    steps: list[tuple[str, float, str]] = []  # (label, delta, detail)
-
-    # Factor 1: TAIEX change_pct (±20)
-    try:
-        from .twse_service import fetch_market_overview
-        ov = await fetch_market_overview()
-        pct = float(ov["change_pct"])      # 沒有就不列這一項
-        delta = max(-20.0, min(20.0, pct * 13.3))
-        score += delta
-        sign = "+" if pct >= 0 else ""
-        steps.append(("加權指數", delta, f"{sign}{pct:.2f}%"))
-    except Exception as e:
-        logger.debug(f"[why_sentiment] taiex: {e}")
-
-    # Factor 2: Foreign institutional net buy (±15)
-    try:
-        import httpx
-        import json as _json
-        url = "https://www.twse.com.tw/fund/BFI82U?response=json&type=day"
-        async with httpx.AsyncClient(timeout=10) as c:
-            raw = await c.get(url)
-            data = _json.loads(raw.content)
-        rows = data.get("data", [])
-
-        def _n(v: object) -> int:
-            try:
-                return int(str(v).replace(",", "").replace("+", "") or 0)
-            except Exception as e:
-                return 0
-
-        foreign_net = None
-        for r in rows:
-            if len(r) >= 4 and "外資" in str(r[0]) and "陸資" in str(r[0]):
-                foreign_net = _n(r[3])
-                break
-        if foreign_net is None:
-            total_row = next((r for r in rows if "合計" in str(r[0])), None)
-            if total_row and len(total_row) >= 4:
-                foreign_net = _n(total_row[3])
-
-        if foreign_net is not None:
-            delta = max(-15.0, min(15.0, foreign_net / 1e9 * 1.5))
-            score += delta
-            sign = "+" if foreign_net >= 0 else ""
-            steps.append(("外資淨買", delta, f"{sign}{foreign_net / 1e8:.1f}億"))
-    except Exception as e:
-        logger.debug(f"[why_sentiment] institutional: {e}")
-
-    # Factor 3: Margin balance change — rising margin = overheated (-8~+4)
-    try:
-        import httpx
-        import json as _json2
-        url2 = "https://www.twse.com.tw/exchangeReport/MI_MARGN?response=json&type=ALL"
-        async with httpx.AsyncClient(timeout=10) as c:
-            raw2 = await c.get(url2)
-        data2 = _json2.loads(raw2.content)
-        tables = data2.get("tables", [])
-        margin_chg_bil = 0.0
-        if tables:
-            for r2 in tables[0].get("data", []):
-                if len(r2) >= 6:
-                    try:
-                        prev = int(str(r2[4]).replace(",", "") or 0)
-                        today = int(str(r2[5]).replace(",", "") or 0)
-                        if prev > 1_000_000:
-                            margin_chg_bil = (today - prev) / 1e6
-                            break
-                    except Exception as e:
-                        continue
-        delta = max(-8.0, min(4.0, -margin_chg_bil))
-        score += delta
-        sign = "+" if margin_chg_bil >= 0 else ""
-        direction = "上升" if margin_chg_bil > 0.05 else ("下降" if margin_chg_bil < -0.05 else "持平")
-        steps.append(("融資餘額", delta, f"{sign}{margin_chg_bil:.1f}億({direction})"))
-    except Exception as e:
-        logger.debug(f"[why_sentiment] margin: {e}")
-
-    # Factor 4: Advance/decline breadth (±12)
-    try:
-        from .report_screener import _fetch_rt_cache, common
-        prices = {c: v for c, v in (await _fetch_rt_cache()).get("prices", {}).items() if common(c)}
-        if prices:
-            up = sum(1 for v in prices.values() if float(v.get("change_pct", 0) or 0) > 0)
-            down = sum(1 for v in prices.values() if float(v.get("change_pct", 0) or 0) < 0)
-            total_bd = up + down
-            if total_bd >= 100:
-                ratio = up / total_bd
-                delta = max(-12.0, min(12.0, (ratio - 0.5) * 24))
-                score += delta
-                steps.append(("漲跌家數", delta, f"漲{up}跌{down}({ratio * 100:.0f}%漲)"))
-    except Exception as e:
-        logger.debug(f"[why_sentiment] breadth: {e}")
-
-    score_int = max(0, min(100, round(score)))
-
-    if score_int >= 80:
-        level_icon, level = "🔥", "極度樂觀"
-    elif score_int >= 60:
-        level_icon, level = "📈", "偏多"
-    elif score_int >= 40:
-        level_icon, level = "↔️", "中性"
-    elif score_int >= 20:
-        level_icon, level = "📉", "偏空"
-    else:
-        level_icon, level = "🔻", "極度恐慌"
-
-    lines = ["🔍 情緒分數推算過程", "─" * 18, "起始：50（中性基準）"]
-    for label, delta, detail in steps:
-        sign = "+" if delta >= 0 else ""
-        lines.append(f"{sign}{delta:.1f}（{label}：{detail}）")
-    lines += [
-        "─" * 18,
-        f"合計：{score_int}/100  {level_icon}{level}",
-        "",
-        "各項上限：加權±20｜漲跌家數±12",
-    ]
-    return "\n".join(lines)
+    """把 /sentiment 用的同一個分數拆開給人看；那邊沒有資料，這裡也沒有。"""
+    from .market_sentiment import get_sentiment_score
+    d = await get_sentiment_score()
+    lines = [f"🔍 情緒分數推算過程（{d['session'][4:6]}/{d['session'][6:]} 收盤）", "─" * 18, "起始：50（中性基準）"]
+    for k, name in (("taiex", "加權指數"), ("breadth", "漲跌家數")):
+        lines.append(f"{d['parts'][k]:+.1f}（{name}：{d['factors'][k]}）")
+    return "\n".join(lines + ["─" * 18, f"合計：{d['score']}/100  {d['icon']}{d['label']}", "", "各項上限：加權±20｜漲跌家數±12"])
 
 
 # ── /why {code} ───────────────────────────────────────────────────────────────

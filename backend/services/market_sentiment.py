@@ -33,6 +33,7 @@ async def get_sentiment_score() -> dict:
     score = 50  # neutral baseline
     session = ""   # 大盤資料的日期，其他項目日期不同就不算
     factors = {}
+    parts = {}
     raw = {}  # 原始數值，供組成 reasons
 
     # Factor 1: TAIEX change_pct (weight: 35)
@@ -46,6 +47,7 @@ async def get_sentiment_score() -> dict:
         delta = max(-20, min(20, pct * 13.3))
         score += delta
         factors["taiex"] = f"大盤 {pct:+.2f}%"
+        parts["taiex"] = delta
         raw["taiex_pct"] = pct
     except Exception as e:
         logger.debug(f"[sentiment] taiex factor skip: {e}")
@@ -67,6 +69,7 @@ async def get_sentiment_score() -> dict:
                 ratio = up / total_bd
                 delta = max(-12, min(12, (ratio - 0.5) * 24))
                 score += delta
+                parts["breadth"] = delta
                 factors["breadth"] = f"漲{up}跌{down}（{ratio*100:.0f}%上漲）"
                 raw["breadth_up"] = up
                 raw["breadth_down"] = down
@@ -167,6 +170,7 @@ async def get_sentiment_score() -> dict:
         "reasons":     reasons,
         "vs_yesterday": vs_yesterday,
         "factors":     factors,
+        "parts":       parts,
         "session":     session,      # 這個分數是哪個交易日的
     }
     _cache = result
