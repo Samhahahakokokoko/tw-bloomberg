@@ -97,9 +97,14 @@ _WORDS = re.compile(r"(?<![一-鿿])萬一(?!\s*[點点元圓圆圎円塊块])|�
                     r"零售|零組件|陸[股資續]|大陸|參[考與數加]|百貨|什麼|半導體|[上下]半[年場週月]|多半|大半")
 
 
+_LATIN = {"AI", "ETF", "ADR", "VIX", "FED", "FOMC", "CPI", "PPI", "PCE", "PMI", "GDP", "IC", "PCB", "CPO", "GPU", "ASIC", "HBM", "DRAM", "NAND", "EPS", "RSI", "MACD", "KD"}
+
+
 def no_figures(line: str) -> bool:
     """結論不准帶數字（20 日線這種期間可以）。數字可能被 AI 編造或張冠李戴，真實數據由程式列在別段。"""
     if any(unicodedata.category(ch) == "Sc" or ch in "%％‰" for ch in line):      # 有貨幣或百分比符號就是數字
+        return False
+    if any(w.upper() not in _LATIN for w in re.findall(r"[A-Za-zＡ-Ｚａ-ｚ]+", line)):      # 英文也能寫數字，只留常見縮寫
         return False
     s = _WORDS.sub("", _PERIOD.sub("", line))
     return not (any(unicodedata.numeric(ch, None) is not None or ch in "兩○" for ch in s) or re.search(r"百分|倍|半|折|番|斬|碼(?<!籌碼)|基點|[數幾]成", s))

@@ -253,6 +253,13 @@ def flex_portfolio(holdings: list[dict]) -> dict:
 
 # ── 早報 Flex ─────────────────────────────────────────────────────────────────
 
+def _close_day(ov: dict) -> str:
+    """大盤數字是哪一天的收盤。"""
+    from backend.services.report_screener import _iso_day
+    d = _iso_day(ov.get("date"))
+    return f"{d} 收盤" if d else "日期不明"
+
+
 def flex_morning_report(report_text: str, overview: dict) -> dict:
     value     = overview.get("value", 0)
     change    = overview.get("change", 0)
@@ -276,7 +283,7 @@ def flex_morning_report(report_text: str, overview: dict) -> dict:
                 {
                     "type": "box", "layout": "vertical", "flex": 1,
                     "contents": [
-                        {"type": "text", "text": "加權指數 TAIEX",
+                        {"type": "text", "text": f"加權指數（{_close_day(overview)}）",
                          "size": "sm", "color": C_MUTED},
                         {"type": "text", "text": f"{value:,.2f}",
                          "size": "xxl", "weight": "bold", "color": C_WHITE},
@@ -968,9 +975,9 @@ def flex_market_card(ov: dict, inst: dict = None, sectors: list = None) -> dict:
         "header": {
             "type": "box", "layout": "horizontal", "paddingAll": "14px",
             "contents": [
-                {"type": "text", "text": "📊 台股大盤即時行情",
+                {"type": "text", "text": "📊 台股大盤收盤",
                  "size": "lg", "weight": "bold", "color": C_WHITE, "flex": 1},
-                {"type": "text", "text": _today_str(),
+                {"type": "text", "text": _close_day(ov),
                  "size": "xs", "color": C_MUTED, "align": "end"},
             ],
         },

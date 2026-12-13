@@ -2230,8 +2230,9 @@ async def _push_daily_trade_plan():
                     # 取現價
                     ticker = yf.Ticker(f"{c}.TW")
                     df = ticker.history(period="2d")
-                    close = round(float(df["Close"].iloc[-1]), 1) if not df.empty else 0.0
-                    scored.append((sc, c, close))
+                    if df.empty or not float(df["Close"].iloc[-1]) > 0:
+                        continue      # 沒有股價就不列
+                    scored.append((sc, c, round(float(df["Close"].iloc[-1]), 1), f"{df.index[-1]:%m/%d}"))
                 except Exception as e:
                     logger.debug(f"[TradePlan] {c}: {type(e).__name__}")
             return sorted(scored, reverse=True)
@@ -2264,14 +2265,12 @@ async def _push_daily_trade_plan():
         from ..services.opex_service import check_opex_alert
         opex_msg = check_opex_alert()
 
-        def _stock_row(sc, code, close):
-            if close <= 0:
-                return f"\n{code}（健康分 {sc}）｜資料載入失敗\n"
+        def _stock_row(sc, code, close, day):
             stop   = round(close * 0.97, 1)
             target = round(close * 1.05, 1)
             return (
                 f"\n{code}（健康分 {sc}）\n"
-                f"  現價：{close}｜進場：{close}\n"
+                f"  {day} 收盤：{close}（下面用它換算，不是進場訊號）\n"
                 f"  停損：{stop}（-3%）｜目標：{target}（+5%）\n"
             )
 
@@ -2280,12 +2279,12 @@ async def _push_daily_trade_plan():
             report += opex_msg + "\n\n"
 
         report += "⭐ 自選股前3名\n" + "─" * 24 + "\n"
-        for sc, code, close in top3_watch:
-            report += _stock_row(sc, code, close)
+        for row in top3_watch:
+            report += _stock_row(*row)
 
         report += "\n🤖 智慧選股前3名\n" + "─" * 24 + "\n"
-        for sc, code, close in top3_smart:
-            report += _stock_row(sc, code, close)
+        for row in top3_smart:
+            report += _stock_row(*row)
 
         report += (
             f"\n{'─' * 24}\n"

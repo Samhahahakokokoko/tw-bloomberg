@@ -13,7 +13,7 @@ async def generate_diary(uid: str = "") -> str:
     # 1. 大盤數據
     market_idx = "N/A"
     market_chg_pct = None
-    fresh = False      # 今天的收盤到了沒
+    fresh, day = False, ""      # 今天的收盤到了沒
     from backend.services.report_screener import _iso_day, is_today
     sentiment_score = None      # 查不到就不給倉位建議
     sentiment_label = ""
@@ -34,7 +34,9 @@ async def generate_diary(uid: str = "") -> str:
     try:
         from backend.services.market_sentiment import get_sentiment_score
         sdata = await get_sentiment_score()
-        sentiment_score = sdata["score"]
+        sentiment_score = sdata["score"] if sdata.get("session") == day.replace("-", "") else None      # 情緒和大盤要同一天
+        if sentiment_score is None:
+            raise ValueError("sentiment from another session")
         sentiment_label = sdata.get("label", "")
         lines.append(f"🌡️ 市場情緒：{sentiment_score}/100（{sentiment_label}）")
     except Exception as e:

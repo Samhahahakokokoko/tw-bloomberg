@@ -23,13 +23,12 @@ def _day(x) -> str:
 async def get_sentiment_score() -> dict:
     """Composite market sentiment 0-100"""
     global _cache, _cache_ts, _prev_score, _prev_date
-    if _cache and time.time() - _cache_ts < _TTL:
+    if _cache and time.time() - _cache_ts < (_TTL if _cache["session"] == f"{date.today():%Y%m%d}" else 60):      # 還是前一天的資料就常常重看
         return _cache
 
     # 儲存上一次分數供比較
     old_score = _cache.get("score") if _cache else None
-    old_date  = _cache.get("_date", "") if _cache else ""
-    today_str = date.today().isoformat()
+    old_date  = _cache.get("session", "") if _cache else ""
 
     score = 50  # neutral baseline
     session = ""   # 大盤資料的日期，其他項目日期不同就不算
@@ -116,11 +115,11 @@ async def get_sentiment_score() -> dict:
     taiex_pct = raw.get("taiex_pct")
     if taiex_pct is not None:
         if taiex_pct > 1.0:
-            reasons.append(f"大盤今日強勢上漲 {taiex_pct:+.2f}%，多頭動能強勁")
+            reasons.append(f"大盤強勢上漲 {taiex_pct:+.2f}%，多頭動能強勁")
         elif taiex_pct > 0.3:
             reasons.append(f"大盤小幅上漲 {taiex_pct:+.2f}%，市場氣氛偏多")
         elif taiex_pct < -1.0:
-            reasons.append(f"大盤今日大跌 {taiex_pct:+.2f}%，空頭壓力沉重")
+            reasons.append(f"大盤大跌 {taiex_pct:+.2f}%，空頭壓力沉重")
         elif taiex_pct < -0.3:
             reasons.append(f"大盤小幅下跌 {taiex_pct:+.2f}%，市場氣氛偏空")
         else:
@@ -141,18 +140,18 @@ async def get_sentiment_score() -> dict:
     vs_yesterday: str | None = None
     if old_score is not None:
         diff = score - old_score
-        if old_date != today_str:
+        if old_date != session:
             # 跨日：這是真正的「昨日比較」
             if diff > 5:
-                vs_yesterday = f"較昨日 +{diff} 分，情緒明顯改善 📈"
+                vs_yesterday = f"較前一個交易日 +{diff} 分，情緒明顯改善 📈"
             elif diff > 0:
-                vs_yesterday = f"較昨日 +{diff} 分，情緒小幅樂觀"
+                vs_yesterday = f"較前一個交易日 +{diff} 分，情緒小幅樂觀"
             elif diff < -5:
-                vs_yesterday = f"較昨日 {diff} 分，情緒明顯轉保守 📉"
+                vs_yesterday = f"較前一個交易日 {diff} 分，情緒明顯轉保守 📉"
             elif diff < 0:
-                vs_yesterday = f"較昨日 {diff} 分，情緒略趨保守"
+                vs_yesterday = f"較前一個交易日 {diff} 分，情緒略趨保守"
             else:
-                vs_yesterday = "與昨日持平"
+                vs_yesterday = "與前一個交易日持平"
         else:
             # 同日：與上次快取比較
             if abs(diff) >= 3:
@@ -168,7 +167,7 @@ async def get_sentiment_score() -> dict:
         "reasons":     reasons,
         "vs_yesterday": vs_yesterday,
         "factors":     factors,
-        "_date":       today_str,
+        "session":     session,      # 這個分數是哪個交易日的
     }
     _cache = result
     _cache_ts = time.time()
@@ -181,7 +180,7 @@ def format_sentiment(data: dict) -> str:
     bar = "█" * bar_filled + "░" * (10 - bar_filled)
 
     lines = [
-        "📊 大盤情緒指數",
+        f"📊 大盤情緒指數（{data['session'][4:6]}/{data['session'][6:]} 收盤）" if data.get("session") else "📊 大盤情緒指數",
         "─" * 22,
         f"{data['icon']} {data['label']}  {score}/100",
         f"[{bar}]",
