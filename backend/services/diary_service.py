@@ -82,9 +82,9 @@ async def generate_diary(uid: str = "") -> str:
                 lines.append("")
         else:
             # Fallback: top movers from rt_cache
-            from backend.services.report_screener import _fetch_rt_cache, is_today
+            from backend.services.report_screener import _fetch_rt_cache, common
             prices = {c: v for c, v in (await _fetch_rt_cache()).get("prices", {}).items()
-                      if len(c) == 4 and c.isdigit() and c[0] != "0" and is_today(v.get("date", ""))}      # 今天的普通股才叫今日強弱勢
+                      if common(c) and is_today(v.get("date", ""))}      # 今天的普通股才叫今日強弱勢
             if prices:
                 movers = sorted(
                     [(c, v) for c, v in prices.items() if "change_pct" in v],

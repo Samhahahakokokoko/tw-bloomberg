@@ -52,9 +52,9 @@ async def get_sentiment_score() -> dict:
 
     # Factor 2: Advance/Decline breadth (weight: ±12)
     try:
-        from .report_screener import _fetch_rt_cache, _rt_cache
+        from .report_screener import _fetch_rt_cache, _rt_cache, common
         async def same_day() -> dict:
-            return {k: v for k, v in (await _fetch_rt_cache()).get("prices", {}).items() if "change_pct" in v and (not session or _day(v.get("date")) == session)}
+            return {k: v for k, v in (await _fetch_rt_cache()).get("prices", {}).items() if common(k) and "change_pct" in v and (not session or _day(v.get("date")) == session)}
         prices = await same_day()
         if not prices and _rt_cache.get("ts"):      # 快取是前一天的：重抓一次
             _rt_cache["ts"] = _rt_cache["tried"] = None
@@ -141,17 +141,17 @@ async def get_sentiment_score() -> dict:
     if old_score is not None:
         diff = score - old_score
         if old_date != session:
-            # 跨日：這是真正的「昨日比較」
+            since = f"{old_date[4:6]}/{old_date[6:]}" if old_date else "上次"      # 上次算的那天，不一定是前一個交易日
             if diff > 5:
-                vs_yesterday = f"較前一個交易日 +{diff} 分，情緒明顯改善 📈"
+                vs_yesterday = f"較 {since} 收盤 +{diff} 分，情緒明顯改善 📈"
             elif diff > 0:
-                vs_yesterday = f"較前一個交易日 +{diff} 分，情緒小幅樂觀"
+                vs_yesterday = f"較 {since} 收盤 +{diff} 分，情緒小幅樂觀"
             elif diff < -5:
-                vs_yesterday = f"較前一個交易日 {diff} 分，情緒明顯轉保守 📉"
+                vs_yesterday = f"較 {since} 收盤 {diff} 分，情緒明顯轉保守 📉"
             elif diff < 0:
-                vs_yesterday = f"較前一個交易日 {diff} 分，情緒略趨保守"
+                vs_yesterday = f"較 {since} 收盤 {diff} 分，情緒略趨保守"
             else:
-                vs_yesterday = "與前一個交易日持平"
+                vs_yesterday = f"與 {since} 收盤持平"
         else:
             # 同日：與上次快取比較
             if abs(diff) >= 3:

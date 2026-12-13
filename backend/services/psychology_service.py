@@ -128,10 +128,10 @@ async def _safe_vix() -> dict:
 async def _safe_overview() -> dict:
     try:
         from .twse_service import fetch_market_overview
-        from .report_screener import _fetch_rt_cache
+        from .report_screener import _fetch_rt_cache, common
         ov = dict(await fetch_market_overview() or {})
         moves = [p["change_pct"] for c, p in (await _fetch_rt_cache()).get("prices", {}).items()
-                 if len(c) == 4 and c.isdigit() and c[0] != "0" and p.get("change_pct") is not None]      # 只算普通股，權證和 ETF 不算
+                 if common(c) and p.get("change_pct") is not None]      # 只算普通股，權證和 ETF 不算
         if moves:
             up, down = sum(m > 0 for m in moves), sum(m < 0 for m in moves)
             ov.update(advance_decline=up / max(down, 1), limit_up_count=sum(m >= 9.5 for m in moves), total_stocks=len(moves))

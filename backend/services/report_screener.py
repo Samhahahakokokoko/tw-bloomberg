@@ -453,6 +453,11 @@ async def _fetch_fund(client) -> None:
         _fund["day"] = today
 
 
+def common(code: str) -> bool:
+    """普通股才算漲跌家數；權證、ETF、特別股不算。"""
+    return len(code) == 4 and code.isdigit() and code[0] != "0"
+
+
 _rt_lock: dict = {}          # 每個 event loop 一把鎖
 
 

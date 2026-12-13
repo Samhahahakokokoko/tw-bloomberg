@@ -227,8 +227,8 @@ export default function ChipTracker() {
                 {[...chips].reverse().map((c, i) => (
                   <tr key={i} className="border-b border-terminal-border/30 hover:bg-terminal-border/20">
                     <td className="py-1.5 pr-3 text-terminal-muted">{c.date}</td>
-                    <td className="py-1.5 pr-3 text-right text-terminal-green">{c.foreign_buy?.toLocaleString()}</td>
-                    <td className="py-1.5 pr-3 text-right text-terminal-red">{c.foreign_sell?.toLocaleString()}</td>
+                    <td className="py-1.5 pr-3 text-right text-terminal-green">{c.foreign_buy?.toLocaleString() ?? "—"}</td>
+                    <td className="py-1.5 pr-3 text-right text-terminal-red">{c.foreign_sell?.toLocaleString() ?? "—"}</td>
                     <td className={`py-1.5 pr-3 text-right font-bold ${c.foreign_net >= 0 ? "text-terminal-green" : "text-terminal-red"}`}>
                       {c.foreign_net >= 0 ? "+" : ""}{c.foreign_net?.toLocaleString()}
                     </td>

@@ -2248,16 +2248,17 @@ async def _push_daily_trade_plan():
             ma5_v  = float(df0050["Close"].rolling(5).mean().iloc[-1])
             now_v  = float(df0050["Close"].iloc[-1])
             if now_v > ma5_v * 1.005:
-                mkt_dir, pos_pct = "📈 大盤偏多（0050站上5日均）", "七成"
+                mkt_dir = "📈 大盤偏多（0050 站上 5 日均）"
             elif now_v < ma5_v * 0.995:
-                mkt_dir, pos_pct = "📉 大盤偏空（0050跌破5日均）", "三成"
+                mkt_dir = "📉 大盤偏空（0050 跌破 5 日均）"
             else:
-                mkt_dir, pos_pct = "➡️ 大盤震盪（0050貼近5日均）", "五成"
+                mkt_dir = "➡️ 大盤震盪（0050 貼近 5 日均）"
             if now_v != now_v or ma5_v != ma5_v:      # NaN
                 raise ValueError("no 0050 data")
+            mkt_dir += f"，{df0050.index[-1]:%m/%d} 收盤"
         except Exception as e:
-            mkt_dir, pos_pct = "⚠️ 大盤方向無法判斷", ""
-        if not pos_pct or not (top3_watch or top3_smart):
+            mkt_dir = ""
+        if not mkt_dir or not (top3_watch or top3_smart):
             logger.warning("[TradePlan] no data, nothing sent")      # 沒有資料就不發計畫
             return
 
@@ -2288,9 +2289,8 @@ async def _push_daily_trade_plan():
 
         report += (
             f"\n{'─' * 24}\n"
-            f"🌐 大盤預期：{mkt_dir}\n"
-            f"💼 建議倉位：{pos_pct}（依個人風險調整）\n\n"
-            f"祝交易順利！🚀"
+            f"🌐 大盤位置：{mkt_dir}\n"
+            f"這些規則沒有驗證過能賺錢，所以不給倉位比例。"
         )
 
         msg = [{"type": "text", "text": report[:4800]}]

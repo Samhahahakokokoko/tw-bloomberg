@@ -92,8 +92,8 @@ async def get_sentiment_why() -> str:
 
     # Factor 4: Advance/decline breadth (±12)
     try:
-        from .report_screener import _rt_cache
-        prices = _rt_cache.get("prices", {})
+        from .report_screener import _fetch_rt_cache, common
+        prices = {c: v for c, v in (await _fetch_rt_cache()).get("prices", {}).items() if common(c)}
         if prices:
             up = sum(1 for v in prices.values() if float(v.get("change_pct", 0) or 0) > 0)
             down = sum(1 for v in prices.values() if float(v.get("change_pct", 0) or 0) < 0)
@@ -127,7 +127,7 @@ async def get_sentiment_why() -> str:
         "─" * 18,
         f"合計：{score_int}/100  {level_icon}{level}",
         "",
-        "各項上限：加權±20｜外資±15｜融資-8~+4｜廣度±12",
+        "各項上限：加權±20｜漲跌家數±12",
     ]
     return "\n".join(lines)
 

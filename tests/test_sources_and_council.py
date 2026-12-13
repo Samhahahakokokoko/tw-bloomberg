@@ -224,7 +224,7 @@ def test_impossible_timestamps_are_rejected():
 def test_conclusions_may_not_carry_figures():
     for ok in ("萬一跌破就停手", "千萬不要追高", "大陸與零售數據一致轉弱，參考第四季財報", "三大法人若一起賣，先退一步", "先等指數站回 20 日線", "觀察 3 天", "外資態度一致", "半導體先看下半年訂單", "籌碼還沒穩定", "AI 伺服器和 ETF 資金轉弱，等 Fed 談話"):
         assert ac.no_figures(ok), ok
-    for bad in ("外資賣超 80 億", "外資賣超八十億", "跌破 39,424", "跌五成", "上漲 3%", "看１２３", "預估上漲三個百分點", "300月營收", "上看壹萬點", "看三百", "翻倍", "上看萬八", "挑戰千二", "守住萬一", "目標十七", "看二零二五", "上看一一", "上看①", "目標Ⅷ", "十分之一機會", "看參萬", "萬一點", "目標 500日高", "萬一 點", "每股 30日圓", "每股 30 日 圓", "每股 30 日 圆", "每股 30 日 円", "目標價 30 日¥", "預估漲幅半成", "漲幾成", "股價腰斬", "預估漲幅半個基點", "三個基點", "預估獲利倍增", "預估獲利將翻番", "獲利恐打對折", "降息兩碼", "預估獲利將成長 double digits", "達 NT dollars twenty million"):
+    for bad in ("外資賣超 80 億", "外資賣超八十億", "跌破 39,424", "跌五成", "上漲 3%", "看１２３", "預估上漲三個百分點", "300月營收", "上看壹萬點", "看三百", "翻倍", "上看萬八", "挑戰千二", "守住萬一", "目標十七", "看二零二五", "上看一一", "上看①", "目標Ⅷ", "十分之一機會", "看參萬", "萬一點", "目標 500日高", "萬一 點", "每股 30日圓", "每股 30 日 圓", "每股 30 日 圆", "每股 30 日 円", "目標價 30 日¥", "預估漲幅半成", "漲幾成", "股價腰斬", "預估漲幅半個基點", "三個基點", "預估獲利倍增", "預估獲利將翻番", "獲利將成長雙位數", "獲利恐打對折", "降息兩碼", "預估獲利將成長 double digits", "達 NT dollars twenty million"):
         assert not ac.no_figures(bad), bad
 
 
@@ -674,7 +674,7 @@ def test_mood_fetches_breadth_itself(monkeypatch):
         return {"value": 30000, "change": 100, "change_pct": 1.0, "date": "2026-12-11"}
 
     async def cache():
-        return {"prices": {str(i): {"change_pct": 1 if i % 4 else -1, "date": "2026-12-11"} for i in range(400)}}
+        return {"prices": {str(1000 + i): {"change_pct": 1 if i % 4 else -1, "date": "2026-12-11"} for i in range(400)}}
     monkeypatch.setattr(tw, "fetch_market_overview", ov)
     monkeypatch.setattr(rs, "_rt_cache", {})
     monkeypatch.setattr(rs, "_fetch_rt_cache", cache)
@@ -736,7 +736,7 @@ def test_missing_change_is_unknown_not_flat():
 
 def test_mood_refetches_when_the_cache_is_from_an_older_day(monkeypatch):
     from backend.services import market_sentiment as ms, report_screener as rs, twse_service as tw
-    rt = {"ts": 1, "prices": {str(i): {"change_pct": 1, "date": "2026-12-10"} for i in range(200)}}
+    rt = {"ts": 1, "prices": {str(1000 + i): {"change_pct": 1, "date": "2026-12-10"} for i in range(200)}}
 
     async def ov():
         return {"value": 30000, "change": 100, "change_pct": 1.0, "date": "2026-12-11"}
@@ -1215,3 +1215,9 @@ def test_market_cards_show_the_close_date():
     ov = {"value": 30000, "change": 1, "change_pct": 1.0, "volume": 0, "date": "1151211"}
     for card in (fm.flex_market_card(ov), fm.flex_morning_report("x", ov)):
         assert "2026-12-11 收盤" in str(card) and "即時" not in str(card)
+
+
+def test_breadth_counts_only_ordinary_shares():
+    from backend.services.report_screener import common
+    assert common("2330") and common("6488")
+    assert not any(map(common, ("0050", "00878", "030001", "70001P", "2881A", "")))

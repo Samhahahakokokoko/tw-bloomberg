@@ -97,7 +97,9 @@ async def _fetch_chip_from_db(stock_code: str, days: int) -> list[dict]:
                 .where(
                     PriceHistory.stock_code == stock_code,
                     PriceHistory.date >= cutoff,
-                    PriceHistory.foreign_net.isnot(None),
+                    PriceHistory.foreign_net.isnot(None),      # 三大法人有缺就不用這天，不補 0
+                    PriceHistory.investment_trust_net.isnot(None),
+                    PriceHistory.dealer_net.isnot(None),
                 )
                 .order_by(PriceHistory.date)
             )
@@ -105,19 +107,16 @@ async def _fetch_chip_from_db(stock_code: str, days: int) -> list[dict]:
 
         result = []
         for row in rows:
-            f = int(row.foreign_net or 0)
-            t = int(row.investment_trust_net or 0)
-            d = int(row.dealer_net or 0)
+            f = int(row.foreign_net)
+            t = int(row.investment_trust_net)
+            d = int(row.dealer_net)
             result.append({
                 "date":         str(row.date),
-                "foreign_buy":  max(f, 0),
-                "foreign_sell": max(-f, 0),
+                "foreign_buy": None, "foreign_sell": None,      # 資料庫只有淨額
                 "foreign_net":  f,
-                "trust_buy":    max(t, 0),
-                "trust_sell":   max(-t, 0),
+                "trust_buy": None, "trust_sell": None,      # 資料庫只有淨額
                 "trust_net":    t,
-                "dealer_buy":   max(d, 0),
-                "dealer_sell":  max(-d, 0),
+                "dealer_buy": None, "dealer_sell": None,      # 資料庫只有淨額
                 "dealer_net":   d,
                 "total_net":    f + t + d,
             })
